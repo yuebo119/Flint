@@ -28,6 +28,22 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+      - name: 硬件指纹（跨架构归因用）
+        # 两臂 CPU 型号/拓扑/写速差异是解释性能比值的一手证据，
+        # 不采集就只能靠推断
+        shell: bash
+        run: |
+          echo "== CPU 型号与拓扑 =="
+          lscpu
+          echo "== 逻辑 CPU =="
+          nproc
+          echo "== 物理核数（去重 core+socket） =="
+          lscpu -p=core,socket 2>/dev/null | grep -v '^#' | sort -u | wc -l
+          echo "== 内存 =="
+          free -h
+          echo "== 磁盘顺序写（4KiB x 8192, dsync） =="
+          dd if=/dev/zero of=/tmp/ddtest bs=4k count=8192 oflag=dsync 2>&1 | tail -1
+          rm -f /tmp/ddtest
       - name: 性能套件（9 项基线对应测量，JIT 口径，与 perf gate 同一套件）
         # 套件内部构建测试站点到临时目录，不依赖 sass/lightningcss 外部 CLI
         run: dotnet run --project src/Flint.DevTools -c Release -- perf run --output "TestResults/perf-report.html"
