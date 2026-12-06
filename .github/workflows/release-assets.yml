@@ -85,6 +85,23 @@ jobs:
           cp "$P" "dist/$NAME"
           echo "ASSET_NAME=$NAME" >> "$GITHUB_ENV"
 
+      - name: 冒烟：运行产物验证 AOT 可执行性与目标架构
+        shell: bash
+        run: |
+          # 编译通过不等于可执行：native 依赖缺失、权限、签名问题只在运行时
+          # 暴露。--verbose 输出的架构行同时证明产物在目标架构上真的跑起来了。
+          # 架构断言只用 ASCII（X64/Arm64），中文串在 Windows runner 的代码页
+          # 下走 grep 会因编码不一致假失败
+          chmod +x "dist/$ASSET_NAME" 2>/dev/null || true
+          OUT=$("./dist/$ASSET_NAME" version --verbose)
+          echo "$OUT"
+          echo "$OUT" | grep -q "Flint v" || { echo "冒烟失败：未输出版本号" >&2; exit 1; }
+          case "${{ matrix.rid }}" in
+            *arm64*) WANT="Arm64" ;;
+            *) WANT="X64" ;;
+          esac
+          echo "$OUT" | grep -q "$WANT" || { echo "冒烟失败：架构不符，期望含 $WANT" >&2; exit 1; }
+
       - name: 上传到 Release
         shell: bash
         env:
