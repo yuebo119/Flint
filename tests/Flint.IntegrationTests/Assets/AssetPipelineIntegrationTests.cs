@@ -7,8 +7,6 @@ using Flint.Core.Abstractions;
 using Flint.Core.Assets;
 using Flint.Core.Models;
 using AwesomeAssertions;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Processing;
 using Xunit;
 
 namespace Flint.IntegrationTests.Assets;
@@ -515,7 +513,7 @@ public class AssetPipelineIntegrationTests : IDisposable
     /// <summary>
     /// 测试 SVG 图片处理
     /// 验证 SVG 图片能正确处理（直通，不经过 ImageProcessor）
-    /// 注意：ImageSharp 不支持 SVG 格式，所以 SVG 应该直接传递
+    /// 注意：imgcs 不支持 SVG 格式，所以 SVG 应该直接传递
     /// </summary>
     [Fact]
     public async Task ProcessAsset_Svg_ShouldPassthrough()
@@ -723,57 +721,93 @@ public class AssetPipelineIntegrationTests : IDisposable
     }
 
     /// <summary>
-    /// 创建最小有效的 PNG 图片
-    /// 使用 ImageSharp 创建真实的 PNG 图片
+    /// 创建最小有效的 PNG 图片（纯蓝色）
     /// </summary>
     private static ReadOnlyMemory<byte> CreateMinimalPng(int width, int height)
-    {
-        using var image = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(width, height);
-        // 填充一个简单的颜色
-        image.Mutate(ctx => ctx.BackgroundColor(SixLabors.ImageSharp.Color.Blue));
-
-        using var ms = new MemoryStream();
-        image.SaveAsPng(ms);
-        return ms.ToArray();
-    }
+        => EncodeSolidImage(width, height, ImgCs.ImageFormat.Png, 0, 0, 255);
 
     /// <summary>
     /// 创建最小有效的 JPEG 图片
     /// </summary>
     private static ReadOnlyMemory<byte> CreateMinimalJpeg(int width, int height)
-    {
-        using var image = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(width, height);
-        image.Mutate(ctx => ctx.BackgroundColor(SixLabors.ImageSharp.Color.Red));
-
-        using var ms = new MemoryStream();
-        image.SaveAsJpeg(ms);
-        return ms.ToArray();
-    }
+        => EncodeSolidImage(width, height, ImgCs.ImageFormat.Jpeg, 255, 0, 0);
 
     /// <summary>
     /// 创建最小有效的 GIF 图片
     /// </summary>
     private static ReadOnlyMemory<byte> CreateMinimalGif(int width, int height)
-    {
-        using var image = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(width, height);
-        image.Mutate(ctx => ctx.BackgroundColor(SixLabors.ImageSharp.Color.Green));
-
-        using var ms = new MemoryStream();
-        image.SaveAsGif(ms);
-        return ms.ToArray();
-    }
+        => EncodeSolidImage(width, height, ImgCs.ImageFormat.Gif, 0, 255, 0);
 
     /// <summary>
     /// 创建最小有效的 WebP 图片
     /// </summary>
     private static ReadOnlyMemory<byte> CreateMinimalWebP(int width, int height)
-    {
-        using var image = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(width, height);
-        image.Mutate(ctx => ctx.BackgroundColor(SixLabors.ImageSharp.Color.Yellow));
+        => EncodeSolidImage(width, height, ImgCs.ImageFormat.Webp, 255, 255, 0);
 
-        using var ms = new MemoryStream();
-        image.SaveAsWebp(ms);
-        return ms.ToArray();
+    /// <summary>纯色图像编码（用 imgcs 生成合法测试字节）</summary>
+    private static ReadOnlyMemory<byte> EncodeSolidImage(
+        int width, int height, ImgCs.ImageFormat format, byte r, byte g, byte b)
+    {
+        var stride = width * 4;
+        var pixels = new byte[width * height * 4];
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            pixels[i] = r;
+            pixels[i + 1] = g;
+            pixels[i + 2] = b;
+            pixels[i + 3] = 255;
+        }
+
+        var capacity = ImgCs.ImageCodec.GetMaxEncodedSize(width, height, format);
+        var buffer = new byte[capacity];
+        int written;
+        switch (format)
+        {
+            case ImgCs.ImageFormat.Png:
+            {
+                if (!ImgCs.ImageCodec.TryEncodePng(pixels, width, height, stride,
+                        ImgCs.PngEncodeOptions.Default, buffer, out written, out var error))
+                {
+                    throw new InvalidOperationException($"测试 PNG 编码失败: {error}");
+                }
+
+                break;
+            }
+            case ImgCs.ImageFormat.Jpeg:
+            {
+                if (!ImgCs.ImageCodec.TryEncodeJpeg(pixels, width, height, stride,
+                        ImgCs.JpegEncodeOptions.Default, buffer, out written, out var error))
+                {
+                    throw new InvalidOperationException($"测试 JPEG 编码失败: {error}");
+                }
+
+                break;
+            }
+            case ImgCs.ImageFormat.Gif:
+            {
+                if (!ImgCs.ImageCodec.TryEncodeGif(pixels, width, height, stride,
+                        ImgCs.GifEncodeOptions.Default, buffer, out written, out var error))
+                {
+                    throw new InvalidOperationException($"测试 GIF 编码失败: {error}");
+                }
+
+                break;
+            }
+            case ImgCs.ImageFormat.Webp:
+            {
+                if (!ImgCs.ImageCodec.TryEncodeWebp(pixels, width, height, stride,
+                        buffer, out written, out var error))
+                {
+                    throw new InvalidOperationException($"测试 WebP 编码失败: {error}");
+                }
+
+                break;
+            }
+            default:
+                throw new InvalidOperationException($"测试不支持的目标格式: {format}");
+        }
+
+        return buffer.AsMemory(0, written);
     }
 
     /// <summary>

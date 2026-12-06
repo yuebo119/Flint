@@ -286,10 +286,7 @@ public sealed class HugoImagesNamespaceTests : IDisposable
 
     private void WritePng(string name, int width, int height)
     {
-        using var img = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(
-            width, height);
-        using var ms = new MemoryStream();
-        img.Save(ms, new SixLabors.ImageSharp.Formats.Png.PngEncoder());
-        File.WriteAllBytes(Path.Combine(_assetsDir, name), ms.ToArray());
+        var png = TestImageFactory.CreateSolidPng(width, height);
+        File.WriteAllBytes(Path.Combine(_assetsDir, name), png);
     }
 }

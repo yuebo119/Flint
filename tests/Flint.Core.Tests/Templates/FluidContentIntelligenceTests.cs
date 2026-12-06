@@ -47,13 +47,13 @@ public sealed class FluidContentIntelligenceTests : IDisposable
             "{% assign out = img | resize: '50x' %}" +
             "{{ out.width }}x{{ out.height }}|{{ out.name }}");
         Assert.StartsWith("50x30|", o);
-        // 产物字节真实缩放：从登记队列反查并解码验证（不是只有名字）
+        // 产物字节真实缩放：从登记队列反查并解析产物头信息验证（不是只有名字）
         var generated = DrainGenerated();
         var resized = generated.FirstOrDefault(g => g.Name.Contains("resize_50x"));
         Assert.NotNull(resized);
-        using var decoded = SixLabors.ImageSharp.Image.Load(resized!.BinaryContent!.Value.Span);
-        Assert.Equal(50, decoded.Width);
-        Assert.Equal(30, decoded.Height);
+        var (resizedWidth, resizedHeight) = TestImageFactory.Dimensions(resized!.BinaryContent!.Value);
+        Assert.Equal(50, resizedWidth);
+        Assert.Equal(30, resizedHeight);
     }
 
     [Fact]
@@ -66,9 +66,9 @@ public sealed class FluidContentIntelligenceTests : IDisposable
         Assert.Equal("40x40", o);
         var generated = DrainGenerated();
         var filled = generated.First(g => g.Name.Contains("fill_40x40"));
-        using var decoded = SixLabors.ImageSharp.Image.Load(filled.BinaryContent!.Value.Span);
-        Assert.Equal(40, decoded.Width);
-        Assert.Equal(40, decoded.Height);
+        var (filledWidth, filledHeight) = TestImageFactory.Dimensions(filled.BinaryContent!.Value);
+        Assert.Equal(40, filledWidth);
+        Assert.Equal(40, filledHeight);
     }
 
     [Fact]
@@ -131,8 +131,8 @@ public sealed class FluidContentIntelligenceTests : IDisposable
         var v200 = generated.FirstOrDefault(g => g.Name.Contains("resize_200x"));
         Assert.NotNull(v100);
         Assert.NotNull(v200);
-        using var d100 = SixLabors.ImageSharp.Image.Load(v100!.BinaryContent!.Value.Span);
-        Assert.Equal(100, d100.Width);
+        var (v100Width, _) = TestImageFactory.Dimensions(v100!.BinaryContent!.Value);
+        Assert.Equal(100, v100Width);
     }
 
     // ---- related ----
@@ -232,11 +232,8 @@ public sealed class FluidContentIntelligenceTests : IDisposable
 
     private void WritePng(string name, int width, int height)
     {
-        using var img = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(width, height);
-        img[0, 0] = new SixLabors.ImageSharp.PixelFormats.Rgba32(255, 0, 0, 255);
-        using var ms = new MemoryStream();
-        img.Save(ms, new SixLabors.ImageSharp.Formats.Png.PngEncoder());
+        var png = TestImageFactory.CreateSolidPng(width, height);
         File.WriteAllBytes(Path.Combine(_tempDir, "assets", name.Replace('/', Path.DirectorySeparatorChar)),
-            ms.ToArray());
+            png);
     }
 }

@@ -7,10 +7,6 @@ using Flint.Core.Models;
 using FsCheck;
 using FsCheck.Fluent;
 using FsCheck.Xunit;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Jpeg;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
 
 // 使用别名解决类型冲突
 using CoreResizeMode = Flint.Core.Models.ResizeMode;
@@ -76,8 +72,8 @@ public class ImageProcessorPropertyTests
             dimensions =>
             {
                 // Arrange - 创建相同的测试图像两次
-                var image1 = CreateTestImage(dimensions.Width, dimensions.Height, Color.Blue);
-                var image2 = CreateTestImage(dimensions.Width, dimensions.Height, Color.Blue);
+                var image1 = CreateTestImage(dimensions.Width, dimensions.Height);
+                var image2 = CreateTestImage(dimensions.Width, dimensions.Height);
                 var options = ImageProcessingOptions.Default;
 
                 // Act
@@ -150,12 +146,11 @@ public class ImageProcessorPropertyTests
                 // Act
                 var result = _processor.ProcessAsync(image, options).AsTask().Result;
 
-                // 解析输出图像尺寸
-                using var outputStream = new MemoryStream(result.Content.ToArray());
-                using var outputImage = Image.Load(outputStream);
+                // 解析输出图像尺寸（只读头，不解码整图）
+                var (outputWidth, outputHeight) = TestImageFactory.Dimensions(result.Content);
 
                 // 计算输出的宽高比
-                var outputRatio = (double)outputImage.Width / outputImage.Height;
+                var outputRatio = (double)outputWidth / outputHeight;
 
                 // Assert - 宽高比应该保持一致（允许 10% 的误差，因为像素取整和极端情况）
                 var ratioDifference = Math.Abs(originalRatio - outputRatio);
@@ -188,12 +183,11 @@ public class ImageProcessorPropertyTests
                 // Act
                 var result = _processor.ProcessAsync(image, options).AsTask().Result;
 
-                using var outputStream = new MemoryStream(result.Content.ToArray());
-                using var outputImage = Image.Load(outputStream);
+                var (outputWidth, outputHeight) = TestImageFactory.Dimensions(result.Content);
 
                 // 计算原始和输出的宽高比
                 var originalRatio = (double)testData.OriginalWidth / testData.OriginalHeight;
-                var outputRatio = (double)outputImage.Width / outputImage.Height;
+                var outputRatio = (double)outputWidth / outputHeight;
 
                 // Assert - 宽高比应该保持一致（允许 2% 的误差）
                 var ratioDifference = Math.Abs(originalRatio - outputRatio);
@@ -226,12 +220,11 @@ public class ImageProcessorPropertyTests
                 // Act
                 var result = _processor.ProcessAsync(image, options).AsTask().Result;
 
-                using var outputStream = new MemoryStream(result.Content.ToArray());
-                using var outputImage = Image.Load(outputStream);
+                var (outputWidth, outputHeight) = TestImageFactory.Dimensions(result.Content);
 
                 // 计算原始和输出的宽高比
                 var originalRatio = (double)testData.OriginalWidth / testData.OriginalHeight;
-                var outputRatio = (double)outputImage.Width / outputImage.Height;
+                var outputRatio = (double)outputWidth / outputHeight;
 
                 // Assert - 宽高比应该保持一致（允许 2% 的误差）
                 var ratioDifference = Math.Abs(originalRatio - outputRatio);
@@ -364,9 +357,8 @@ public class ImageProcessorPropertyTests
                 // Assert - 所有生成的图像宽度都不应该超过原始宽度
                 foreach (var result in results)
                 {
-                    using var outputStream = new MemoryStream(result.Content.ToArray());
-                    using var outputImage = Image.Load(outputStream);
-                    if (outputImage.Width > dimensions.Width)
+                    var (outputWidth, _) = TestImageFactory.Dimensions(result.Content);
+                    if (outputWidth > dimensions.Width)
                         return false;
                 }
 
@@ -413,21 +405,15 @@ public class ImageProcessorPropertyTests
     #region 辅助方法
 
     /// <summary>
-    /// 创建测试用的 JPEG 图像
+    /// 创建测试用的 JPEG 图像（纯蓝色）
     /// </summary>
-    private static AssetFile CreateTestImage(int width, int height, Color? color = null)
+    private static AssetFile CreateTestImage(int width, int height)
     {
-        using var image = new Image<Rgba32>(width, height);
-        image.Mutate(ctx => ctx.BackgroundColor(color ?? Color.Blue));
-
-        using var stream = new MemoryStream();
-        image.Save(stream, new JpegEncoder { Quality = 90 });
-
         return new AssetFile
         {
             SourcePath = $"test_{width}x{height}.jpg",
             MediaType = "image/jpeg",
-            Content = stream.ToArray(),
+            Content = TestImageFactory.CreateSolidJpeg(width, height),
             ModifiedTime = DateTimeOffset.UtcNow
         };
     }

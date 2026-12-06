@@ -491,7 +491,7 @@ Dart Sass，装好 sass 或设 `FLINT_SASS` 指向可执行文件。
 | **Markdig 1.5.0**                                    | CommonMark + GFM 解析                                                     |
 | **Dart Sass CLI**                                    | 外部 Sass 编译（`FLINT_SASS`/PATH 提供 `sass`）                           |
 | **Lightning CSS**                                    | CSS 压缩（外部 CLI，缺失回退内置简单压缩）                                |
-| **ImageSharp 3.1.12**                                | 图片处理（缩放/格式转换/响应式；许可锁定版）                              |
+| **ImgCs 0.1.0**                                      | 图片处理（解码/缩放/格式转换/响应式；MIT，AOT 兼容）                       |
 | **Tommy 3.1.2 / VYaml 1.5.0**                        | TOML 配置与 YAML Front Matter 解析                                        |
 | **System.CommandLine 3.0.0-rc.3**                    | CLI 命令行框架                                                            |
 | **Kestrel**                                          | 开发服务器（热重载）                                                      |
@@ -562,5 +562,4 @@ Flint/
 本项目基于 [MIT License](LICENSE) 开源。
 
 第三方组件的许可与归属见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
-其中 Six Labors.ImageSharp 采用 Six Labors Split License 1.0，Flint 依据其开源
-资格条款按 Apache License 2.0 使用（全文见 [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt)）。
+图像库 ImgCs 与本项目同为 MIT 许可。

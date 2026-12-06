@@ -44,8 +44,9 @@
     <!-- Markdown 解析 -->
     <PackageReference Include="Markdig" />
 
-    <!-- 图像处理 -->
-    <PackageReference Include="SixLabors.ImageSharp" />
+    <!-- 图像处理：编解码入口 + 重采样/几何变换（MIT，AOT 兼容） -->
+    <PackageReference Include="ImgCs" />
+    <PackageReference Include="ImgCs.Imaging" />
 
     <!-- 配置解析：VYaml / Tommy -->
     <PackageReference Include="VYaml" />

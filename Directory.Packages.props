@@ -17,25 +17,15 @@
     <PackageVersion Include="Fluid.SourceGenerator" Version="3.0.0" />
     <!-- Markdown 解析 -->
     <PackageVersion Include="Markdig" Version="1.6.0" />
-    <!-- 图像处理（2026-09-24 用户裁决：不采用付费版本，锁定开源线）。
-         实测事实（2026-10-27，仓库外探针 A/B）：
-         - 3.1.12 是最后一个「不强制构建期许可校验」的版本：包内只有
-           build/SixLabors.ImageSharp.props，Release/Debug 均可构建。
-         - 3.2.0 起加入 build/SixLabors.ImageSharp.targets + SixLabors.Licensing.dll，
-           Release 构建直接 error（"No Six Labors license found"）阻断，
-           Debug 仅降级为 warning 放行；4.1.3 同款校验。
-           即「4.x 才校验」的旧说法不成立，3.2.0 就已校验。
-         - 3.2.0/4.1.2 修复了 3.1.12 的 6 个安全公告（4 High + 2 Moderate，
-           集中在 TIFF 解码/编码、ICC CLUT、HistogramEqualization）。
-         - 缓解（2026-10-27）：ImageProcessor.LoadImageAsync 加了解码格式白名单
-           （仅 png/jpeg/gif/webp/bmp），把 TIFF/TGA/PBM/QOI 解码器排除在可达面
-           之外——6 个公告里 4 个在 TIFF 路径；另 2 个（ICC CLUT 需显式访问
-           IccProfile.Entries、HistogramEqualization 需调用该变换 API）Flint 均不触达。
-           该白名单由 ImageProcessorTests 的两条用例锁定（含变异验证）。
-         → 升级 3.2.0+ 需要用户先申请 Six Labors 许可（Community 免费但需审批，
-           开源项目按 Split License 条款可走 Apache 2.0，但构建仍需 key）。
-           未拿到 key 前不得升级，否则 Release 构建与 CI 全红。 -->
-    <PackageVersion Include="SixLabors.ImageSharp" Version="3.1.12" />
+    <!-- 图像处理：ImgCs 0.1.0（MIT，纯托管，NativeAOT 兼容，零第三方运行时依赖）。
+         2026-12-07 由 SixLabors.ImageSharp 3.1.12 迁移：后者自 3.2.0 起强制构建期
+         许可校验，而 3.1.12 带 6 条已公告漏洞（4 High + 2 Moderate，集中在
+         TIFF/ICC/直方图路径），构成「升级被许可阻断、留旧版带漏洞」的死结。
+         迁移同时移除了 Directory.Build.props 的 6 条 NuGetAuditSuppress。
+         能力对照与行为差异（WebP 有损质量、元数据不回写、动画 GIF 逐帧路径）
+         见 THIRD-PARTY-NOTICES.md 的迁移记录。 -->
+    <PackageVersion Include="ImgCs" Version="0.1.0" />
+    <PackageVersion Include="ImgCs.Imaging" Version="0.1.0" />
     <!-- 配置解析：YAML 换 VYaml，TOML 换 Tommy。
          PerformanceCounter 走 .NET 11 GA 正式线（与 TFM 对齐） -->
     <PackageVersion Include="System.Diagnostics.PerformanceCounter" Version="11.0.0" />

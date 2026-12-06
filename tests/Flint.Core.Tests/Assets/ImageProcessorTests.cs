@@ -3,11 +3,6 @@
 
 using Flint.Core.Assets;
 using Flint.Core.Models;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Jpeg;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
 using Xunit;
 
 // 使用别名解决类型冲突
@@ -34,18 +29,11 @@ public class ImageProcessorTests
     /// </summary>
     private static AssetFile CreateTestJpegImage(int width, int height, string path = "test.jpg")
     {
-        using var image = new Image<Rgba32>(width, height);
-        // 填充一些颜色以便测试
-        image.Mutate(ctx => ctx.BackgroundColor(Color.Blue));
-
-        using var stream = new MemoryStream();
-        image.Save(stream, new JpegEncoder { Quality = 90 });
-
         return new AssetFile
         {
             SourcePath = path,
             MediaType = "image/jpeg",
-            Content = stream.ToArray(),
+            Content = TestImageFactory.CreateSolidJpeg(width, height),
             ModifiedTime = DateTimeOffset.UtcNow
         };
     }
@@ -55,17 +43,11 @@ public class ImageProcessorTests
     /// </summary>
     private static AssetFile CreateTestPngImage(int width, int height, string path = "test.png")
     {
-        using var image = new Image<Rgba32>(width, height);
-        image.Mutate(ctx => ctx.BackgroundColor(Color.Red));
-
-        using var stream = new MemoryStream();
-        image.Save(stream, new PngEncoder());
-
         return new AssetFile
         {
             SourcePath = path,
             MediaType = "image/png",
-            Content = stream.ToArray(),
+            Content = TestImageFactory.CreateSolidPng(width, height),
             ModifiedTime = DateTimeOffset.UtcNow
         };
     }
@@ -118,10 +100,31 @@ public class ImageProcessorTests
     }
 
     [Fact]
-    public void GetImageInfo_PNG图像应该标记有透明通道()
+    public void GetImageInfo_PNG不透明图像应该标记无透明通道()
     {
         // Arrange
         var pngImage = CreateTestPngImage(100, 100);
+
+        // Act
+        var info = _processor.GetImageInfo(pngImage);
+
+        // Assert：imgcs 的 HasAlpha 按源数据实际通道报告——编码器对全不透明输入
+        // 输出 RGB（color type 2），因此这里应为 false（旧 ImageSharp 实现按
+        // 「PNG 格式名」恒报 true，属格式猜测而非数据事实）
+        Assert.False(info.HasAlpha);
+    }
+
+    [Fact]
+    public void GetImageInfo_带透明像素的PNG应该标记有透明通道()
+    {
+        // Arrange：半透明像素使编码器保留 alpha 通道
+        var pngImage = new AssetFile
+        {
+            SourcePath = "alpha.png",
+            MediaType = "image/png",
+            Content = TestImageFactory.CreateSolidPng(100, 100, a: 128),
+            ModifiedTime = DateTimeOffset.UtcNow
+        };
 
         // Act
         var info = _processor.GetImageInfo(pngImage);
@@ -167,10 +170,9 @@ public class ImageProcessorTests
 
         // Assert
         // 验证输出图像尺寸
-        using var outputStream = new MemoryStream(result.Content.ToArray());
-        using var outputImage = await Image.LoadAsync(outputStream);
-        Assert.Equal(400, outputImage.Width);
-        Assert.Equal(300, outputImage.Height); // 保持 4:3 比例
+        var (outputWidth, outputHeight) = TestImageFactory.Dimensions(result.Content);
+        Assert.Equal(400, outputWidth);
+        Assert.Equal(300, outputHeight); // 保持 4:3 比例
     }
 
     [Fact]
@@ -189,10 +191,9 @@ public class ImageProcessorTests
         var result = await _processor.ProcessAsync(image, options);
 
         // Assert
-        using var outputStream = new MemoryStream(result.Content.ToArray());
-        using var outputImage = await Image.LoadAsync(outputStream);
-        Assert.Equal(400, outputImage.Width);
-        Assert.Equal(300, outputImage.Height);
+        var (outputWidth, outputHeight) = TestImageFactory.Dimensions(result.Content);
+        Assert.Equal(400, outputWidth);
+        Assert.Equal(300, outputHeight);
     }
 
     [Fact]
@@ -394,11 +395,10 @@ public class ImageProcessorTests
         var result = await _processor.ProcessAsync(image, options);
 
         // Assert
-        using var outputStream = new MemoryStream(result.Content.ToArray());
-        using var outputImage = await Image.LoadAsync(outputStream);
+        var (outputWidth, outputHeight) = TestImageFactory.Dimensions(result.Content);
         // Fit 模式下，图像应该完全在目标尺寸内
-        Assert.True(outputImage.Width <= 400);
-        Assert.True(outputImage.Height <= 400);
+        Assert.True(outputWidth <= 400);
+        Assert.True(outputHeight <= 400);
     }
 
     [Fact]
@@ -418,10 +418,49 @@ public class ImageProcessorTests
         var result = await _processor.ProcessAsync(image, options);
 
         // Assert
-        using var outputStream = new MemoryStream(result.Content.ToArray());
-        using var outputImage = await Image.LoadAsync(outputStream);
-        Assert.Equal(400, outputImage.Width);
-        Assert.Equal(400, outputImage.Height);
+        var (outputWidth, outputHeight) = TestImageFactory.Dimensions(result.Content);
+        Assert.Equal(400, outputWidth);
+        Assert.Equal(400, outputHeight);
+    }
+
+    #endregion
+
+    #region 动画 GIF（imgcs 逐帧路径）
+
+    [Fact]
+    public async Task ProcessAsync_动画GIF应该保留全部帧并缩放()
+    {
+        // Arrange：2 帧 40×30 动画 GIF（imgcs ADR-030 编码）
+        ImgCs.AnimationFrame[] frames =
+        [
+            new(TestImageFactory.SolidRgba(40, 30, 255, 0, 0), 100, 0, 0, 40, 30),
+            new(TestImageFactory.SolidRgba(40, 30, 0, 0, 255), 100, 0, 0, 40, 30),
+        ];
+        var capacity = ImgCs.ImageCodec.GetMaxEncodedSizeGifFrames(40, 30, frames.Length);
+        var buffer = new byte[capacity];
+        Assert.True(ImgCs.ImageCodec.TryEncodeGifFrames(
+            frames, 40, 30, ImgCs.GifAnimationEncodeOptions.Default,
+            buffer, out var written, out var encodeError), $"测试动画 GIF 编码失败: {encodeError}");
+
+        var asset = new AssetFile
+        {
+            SourcePath = "images/anim.gif",
+            MediaType = "image/gif",
+            Content = buffer.AsMemory(0, written),
+            ModifiedTime = DateTimeOffset.UtcNow
+        };
+
+        // Act：缩到 20 宽（等比 20×15）
+        var result = await _processor.ProcessAsync(asset, new ImageProcessingOptions { Width = 20 });
+
+        // Assert：动画帧数与画布尺寸都由产物本身验证（不是只看媒体类型）
+        Assert.Equal("image/gif", result.MediaType);
+        var decoded = new List<ImgCs.AnimationFrame>();
+        Assert.True(ImgCs.ImageCodec.TryEnumerateFrames(
+            result.Content.Span, decoded, out var canvas, out var decodeError), $"产物帧枚举失败: {decodeError}");
+        Assert.Equal(2, decoded.Count);
+        Assert.Equal(20, canvas.Width);
+        Assert.Equal(15, canvas.Height);
     }
 
     #endregion
@@ -475,26 +514,19 @@ public class ImageProcessorTests
 
     #region 解码格式白名单（安全缓解）
 
-    // ImageSharp 3.1.12 的 6 个安全公告里 4 个落在 TIFF 路径（CCITT T4/T6 编码
-    // 越界写、fax 瓦片堆越界写、BigTIFF 解码不进展循环），修复版 3.2.0+ 因
-    // Six Labors 构建期许可校验会阻断 Release，故以白名单把这些不可达解码器
-    // 排除（见 ImageProcessor.LoadImageAsync 注释）。
-    // 这两条用例锁定白名单本身：TIFF 必须被拒，且拒绝是显式异常而非静默降级。
+    // imgcs 支持 13 种格式，其中 TIFF/QOI/TGA/PBM/ICO 等是 Flint 从不使用的
+    // 解码器。白名单把不可达格式排除在攻击面之外（与 ImageSharp 时代的
+    // 6 条公告缓解同口径）。这两条用例锁定白名单本身：TIFF 必须被拒，
+    // 且拒绝是显式异常而非静默降级。
 
     [Fact]
     public async Task ProcessAsync_TIFF图像应该被白名单拒绝()
     {
-        // Arrange：用 ImageSharp 自身编码出合法 TIFF（确保不是靠坏字节偶然触发）
-        byte[] tiffBytes;
-        using (var image = new Image<Rgba32>(10, 10))
-        {
-            using var stream = new MemoryStream();
-            image.Save(stream, new SixLabors.ImageSharp.Formats.Tiff.TiffEncoder());
-            tiffBytes = stream.ToArray();
-        }
+        // Arrange：用 imgcs 自身编码出合法 TIFF（确保不是靠坏字节偶然触发）
+        var tiffBytes = TestImageFactory.CreateSolidTiff(10, 10);
 
         // 前置确认：这份字节确实是 TIFF，否则本用例会退化成"坏字节"测试
-        Assert.IsType<SixLabors.ImageSharp.Formats.Tiff.TiffFormat>(Image.DetectFormat(tiffBytes));
+        Assert.Equal(ImgCs.ImageFormat.Tiff, ImgCs.ImageCodec.DetectFormat(tiffBytes));
 
         var asset = new AssetFile
         {
@@ -515,14 +547,7 @@ public class ImageProcessorTests
     {
         // Arrange：BMP 在白名单内（AssetFile 未把它列为 Image，但解码路径允许），
         // 用于证明白名单不是"只放行 png/jpeg"的过度收紧
-        byte[] bmpBytes;
-        using (var image = new Image<Rgba32>(20, 20))
-        {
-            image.Mutate(ctx => ctx.BackgroundColor(Color.Green));
-            using var stream = new MemoryStream();
-            image.Save(stream, new SixLabors.ImageSharp.Formats.Bmp.BmpEncoder());
-            bmpBytes = stream.ToArray();
-        }
+        var bmpBytes = TestImageFactory.CreateSolidBmp(20, 20);
 
         var asset = new AssetFile
         {

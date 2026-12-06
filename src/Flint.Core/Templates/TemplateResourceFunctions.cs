@@ -721,7 +721,7 @@ public sealed partial class BuiltinTemplateFunctions
     /// <c>$img.Filter</c> 消费——与 Resize/Fit 同策略：登记确定性命名 + 原图
     /// 直通，像素处理在构建期 assets 管线（Flint 的离线确定性构建架构）。
     /// 例外：QR 为纯生成（无输入图像），走自写编码器 + SVG 真实现；
-    /// Config 读字节探测真实尺寸；Text 需字体系统（SixLabors.Fonts 未依赖，
+    /// Config 读字节探测真实尺寸；Text 需字体系统（未引字体渲染库，
     /// 引新依赖的代价大于收益——返回 filter 描述保证模板不断链，文字渲染
     /// 为已登记缺口）
     /// </summary>
@@ -761,25 +761,18 @@ public sealed partial class BuiltinTemplateFunctions
             {
                 return new ScriptObject();
             }
-            try
+            // TryReadInfo 只解析头信息；非白名单位图/损坏文件返回空对象
+            // （含 SVG 走文本路径到不了这里——Hugo 对 SVG 的 Config 同样无位图尺寸）
+            if (ImgCs.ImageCodec.TryReadInfo(bytes.Value.Span, out var info, out _))
             {
-                var info = SixLabors.ImageSharp.Image.Identify(bytes.Value.Span);
-                if (info is null)
-                {
-                    return new ScriptObject();
-                }
                 return new ScriptObject
                 {
                     ["Width"] = info.Width, ["width"] = info.Width,
                     ["Height"] = info.Height, ["height"] = info.Height
                 };
             }
-            catch (SixLabors.ImageSharp.UnknownImageFormatException)
-            {
-                // 非白名单位图（含 SVG 走文本路径到不了这里、损坏文件）：
-                // 降级空对象（Hugo 对 SVG 的 Config 同样无位图尺寸）
-                return new ScriptObject();
-            }
+
+            return new ScriptObject();
         });
 
         // ---- images.QR TEXT [OPTIONS]（v0.141+；fgColor/bgColor 为 0.170.1 新增，

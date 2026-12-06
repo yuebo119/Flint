@@ -17,7 +17,9 @@
 // MinifyCss 直接内联实现，MinifyJs/BuildJs 经 AssetTransformCore 访问
 // （签名干净的纯 string/IO 方法，不涉及 Scriban 类型）
 
-using SixLabors.ImageSharp.Processing;
+using System.Buffers;
+using ImgCs;
+using ImgCs.Imaging;
 
 namespace Flint.Core.Templates;
 
@@ -242,15 +244,15 @@ public static class TemplateAssetTransforms
         {
             return null;
         }
-        try
+
+        // TryReadInfo 只解析头信息；非白名单/不可识别内容返回 false（与旧实现
+        // UnknownImageFormatException 的降级空值一致）
+        if (ImageCodec.TryReadInfo(bytes.Span, out var info, out _))
         {
-            var info = SixLabors.ImageSharp.Image.Identify(bytes.Span);
-            return info is null ? null : (info.Width, info.Height);
+            return (info.Width, info.Height);
         }
-        catch (SixLabors.ImageSharp.UnknownImageFormatException)
-        {
-            return null;
-        }
+
+        return null;
     }
 
     /// <summary>spec 解析："300x200 webp" → (300, 200, webp)；未给的维为 null</summary>
@@ -299,10 +301,10 @@ public static class TemplateAssetTransforms
         string baseUrl,
         ReadOnlyMemory<byte> bytes)
     {
-        using var image = LoadWhitelisted(bytes);
-        var (ow, oh) = (image.Width, image.Height);
+        var pixels = DecodeWhitelisted(bytes, out var ow, out var oh);
         var op = opName.ToLowerInvariant();
 
+        byte[] outPixels;
         int outW;
         int outH;
         if (op is "resize" or "fit")
@@ -323,7 +325,7 @@ public static class TemplateAssetTransforms
             }
             outW = Math.Max(1, (int)Math.Round(ow * scale));
             outH = Math.Max(1, (int)Math.Round(oh * scale));
-            image.Mutate(ctx => ctx.Resize(outW, outH, SixLabors.ImageSharp.Processing.KnownResamplers.Lanczos3));
+            outPixels = ResizeTo(pixels, ow, oh, outW, outH);
         }
         else if (op is "fill")
         {
@@ -333,10 +335,9 @@ public static class TemplateAssetTransforms
             var cover = Math.Max((double)targetW / ow, (double)targetH / oh);
             var coverW = Math.Max(targetW, (int)Math.Ceiling(ow * cover));
             var coverH = Math.Max(targetH, (int)Math.Ceiling(oh * cover));
-            image.Mutate(ctx => ctx
-                .Resize(coverW, coverH, SixLabors.ImageSharp.Processing.KnownResamplers.Lanczos3)
-                .Crop(new SixLabors.ImageSharp.Rectangle(
-                    (coverW - targetW) / 2, (coverH - targetH) / 2, targetW, targetH)));
+            var covered = ResizeTo(pixels, ow, oh, coverW, coverH);
+            outPixels = CropTo(covered, coverW, coverH,
+                (coverW - targetW) / 2, (coverH - targetH) / 2, targetW, targetH);
             outW = targetW;
             outH = targetH;
         }
@@ -348,17 +349,14 @@ public static class TemplateAssetTransforms
             var scale = Math.Min(ow / (double)ratioW, oh / (double)ratioH);
             var rectW = Math.Min(ow, (int)Math.Round(ratioW * scale));
             var rectH = Math.Min(oh, (int)Math.Round(ratioH * scale));
-            image.Mutate(ctx => ctx.Crop(new SixLabors.ImageSharp.Rectangle(
-                (ow - rectW) / 2, (oh - rectH) / 2, rectW, rectH)));
+            outPixels = CropTo(pixels, ow, oh,
+                (ow - rectW) / 2, (oh - rectH) / 2, rectW, rectH);
             outW = rectW;
             outH = rectH;
         }
 
         // 编码：格式 token 或原格式（同格式重编码，质量 85 与构建期管线一致）
-        using var ms = new System.IO.MemoryStream();
-        var (encoder, mediaType, ext) = GetEncoder(spec.Format, bytes.Span);
-        image.Save(ms, encoder);
-        var outBytes = ms.ToArray();
+        var (outBytes, mediaType, ext) = EncodeImage(outPixels, outW, outH, spec.Format, bytes.Span);
 
         // 指纹命名（同参数同内容 = 同名，--cache 二次构建免写盘）
         var nameHash = System.Security.Cryptography.SHA256.HashData(outBytes);
@@ -384,45 +382,170 @@ public static class TemplateAssetTransforms
         };
     }
 
-    /// <summary>白名单解码（与 ImageProcessor.LoadImageAsync 同清单：png/jpeg/gif/webp/bmp）</summary>
-    private static SixLabors.ImageSharp.Image LoadWhitelisted(ReadOnlyMemory<byte> bytes)
+    /// <summary>白名单解码为 RGBA8（与 ImageProcessor 同清单：png/jpeg/gif/webp/bmp）
+    /// 模板图像变换产物会进 ImageTransformCache，这里直接分配精确大小缓冲，
+    /// 不做池化——所有权简单，且缓存命中后不再重复解码</summary>
+    private static byte[] DecodeWhitelisted(ReadOnlyMemory<byte> bytes, out int width, out int height)
     {
         var span = bytes.Span;
-        var format = SixLabors.ImageSharp.Image.DetectFormat(span);
-        if (format is not (SixLabors.ImageSharp.Formats.Png.PngFormat
-            or SixLabors.ImageSharp.Formats.Jpeg.JpegFormat
-            or SixLabors.ImageSharp.Formats.Gif.GifFormat
-            or SixLabors.ImageSharp.Formats.Webp.WebpFormat
-            or SixLabors.ImageSharp.Formats.Bmp.BmpFormat))
+        var format = ImageCodec.DetectFormat(span);
+        if (format is not (ImgCs.ImageFormat.Png or ImgCs.ImageFormat.Jpeg or ImgCs.ImageFormat.Gif
+            or ImgCs.ImageFormat.Webp or ImgCs.ImageFormat.Bmp))
         {
-            throw new InvalidOperationException($"不支持的图像格式（仅允许 png/jpeg/gif/webp/bmp）：{format?.Name ?? "未知"}");
+            throw new InvalidOperationException(
+                $"不支持的图像格式（仅允许 png/jpeg/gif/webp/bmp）：{format}");
         }
-        return SixLabors.ImageSharp.Image.Load(span);
+
+        if (!ImageCodec.TryReadInfo(span, out var info, out var infoError))
+        {
+            throw new InvalidOperationException($"无法读取图像头信息: {infoError}");
+        }
+
+        width = info.Width;
+        height = info.Height;
+        var length = checked((long)width * height * 4);
+        if (length > int.MaxValue)
+        {
+            throw new InvalidOperationException($"图像尺寸过大: {width}x{height}");
+        }
+
+        var pixels = new byte[(int)length];
+        if (!ImageCodec.TryDecodeInto(span, pixels, width * 4, out _, out var decodeError))
+        {
+            throw new InvalidOperationException($"图像解码失败: {decodeError}");
+        }
+
+        return pixels;
     }
 
-    private static (SixLabors.ImageSharp.Formats.IImageEncoder Encoder, string MediaType, string Ext)
-        GetEncoder(string? format, ReadOnlySpan<byte> source)
+    /// <summary>Lanczos3 等比缩放到精确尺寸</summary>
+    private static byte[] ResizeTo(byte[] pixels, int sourceWidth, int sourceHeight, int targetWidth, int targetHeight)
     {
-        var effective = format
-            ?? (SixLabors.ImageSharp.Image.DetectFormat(source)?.Name?.ToLowerInvariant() switch
-            {
-                "png" => "png",
-                "gif" => "gif",
-                "webp" => "webp",
-                _ => "jpg",
-            });
+        var length = checked((long)targetWidth * targetHeight * 4);
+        if (length > int.MaxValue)
+        {
+            throw new InvalidOperationException($"目标图像尺寸过大: {targetWidth}x{targetHeight}");
+        }
+
+        var output = new byte[(int)length];
+        if (!ImageOps.Resize(
+                new ImageView(pixels, sourceWidth, sourceHeight, sourceWidth * 4),
+                output,
+                targetWidth,
+                targetHeight,
+                targetWidth * 4,
+                ResizeOptions.Default,
+                out var error))
+        {
+            throw new InvalidOperationException($"图像缩放失败: {error}");
+        }
+
+        return output;
+    }
+
+    /// <summary>按矩形裁剪（不缩放）</summary>
+    private static byte[] CropTo(byte[] pixels, int sourceWidth, int sourceHeight, int x, int y, int width, int height)
+    {
+        var length = checked((long)width * height * 4);
+        if (length > int.MaxValue)
+        {
+            throw new InvalidOperationException($"目标图像尺寸过大: {width}x{height}");
+        }
+
+        var output = new byte[(int)length];
+        if (!ImageOps.Crop(
+                new ImageView(pixels, sourceWidth, sourceHeight, sourceWidth * 4),
+                x,
+                y,
+                width,
+                height,
+                output,
+                width * 4,
+                out var error))
+        {
+            throw new InvalidOperationException($"图像裁剪失败: {error}");
+        }
+
+        return output;
+    }
+
+    /// <summary>编码：格式 token 优先，缺省按源格式；质量 85 与构建期管线一致</summary>
+    private static (byte[] Bytes, string MediaType, string Ext) EncodeImage(
+        byte[] rgba, int width, int height, string? format, ReadOnlySpan<byte> source)
+    {
+        var effective = format ?? (ImageCodec.DetectFormat(source) switch
+        {
+            ImgCs.ImageFormat.Png => "png",
+            ImgCs.ImageFormat.Gif => "gif",
+            ImgCs.ImageFormat.Webp => "webp",
+            _ => "jpg",
+        });
+        var stride = width * 4;
         return effective switch
         {
-            "png" => (new SixLabors.ImageSharp.Formats.Png.PngEncoder
-            {
-                CompressionLevel = SixLabors.ImageSharp.Formats.Png.PngCompressionLevel.BestCompression
-            }, "image/png", ".png"),
-            "webp" => (new SixLabors.ImageSharp.Formats.Webp.WebpEncoder
-            {
-                Quality = 85, FileFormat = SixLabors.ImageSharp.Formats.Webp.WebpFileFormatType.Lossy
-            }, "image/webp", ".webp"),
-            "gif" => (new SixLabors.ImageSharp.Formats.Gif.GifEncoder(), "image/gif", ".gif"),
-            _ => (new SixLabors.ImageSharp.Formats.Jpeg.JpegEncoder { Quality = 85 }, "image/jpeg", ".jpg"),
+            "png" => EncodePng(rgba, width, height, stride),
+            "webp" => EncodeWebpLossy(rgba, width, height, stride, 85),
+            "gif" => EncodeGif(rgba, width, height, stride),
+            _ => EncodeJpeg(rgba, width, height, stride, 85)
         };
+    }
+
+    private static (byte[] Bytes, string MediaType, string Ext) EncodeJpeg(
+        byte[] rgba, int width, int height, int stride, int quality)
+    {
+        var capacity = ImageCodec.GetMaxEncodedSize(width, height, ImgCs.ImageFormat.Jpeg);
+        var buffer = new byte[capacity];
+        if (!ImageCodec.TryEncodeJpeg(rgba, width, height, stride,
+                new JpegEncodeOptions { Quality = Math.Clamp(quality, 1, 100) },
+                buffer, out var written, out var error))
+        {
+            throw new InvalidOperationException($"JPEG 编码失败: {error}");
+        }
+
+        return (buffer[..written], "image/jpeg", ".jpg");
+    }
+
+    private static (byte[] Bytes, string MediaType, string Ext) EncodePng(
+        byte[] rgba, int width, int height, int stride)
+    {
+        var capacity = ImageCodec.GetMaxEncodedSize(width, height, ImgCs.ImageFormat.Png);
+        var buffer = new byte[capacity];
+        if (!ImageCodec.TryEncodePng(rgba, width, height, stride,
+                new PngEncodeOptions { CompressionLevel = PngCompressionLevel.Best },
+                buffer, out var written, out var error))
+        {
+            throw new InvalidOperationException($"PNG 编码失败: {error}");
+        }
+
+        return (buffer[..written], "image/png", ".png");
+    }
+
+    private static (byte[] Bytes, string MediaType, string Ext) EncodeWebpLossy(
+        byte[] rgba, int width, int height, int stride, int quality)
+    {
+        var capacity = ImageCodec.GetMaxEncodedSize(width, height, ImgCs.ImageFormat.Webp);
+        var buffer = new byte[capacity];
+        if (!ImageCodec.TryEncodeWebpLossy(rgba, width, height, stride,
+                new WebpLossyEncodeOptions { Quality = Math.Clamp(quality, 1, 100) },
+                buffer, out var written, out var error))
+        {
+            throw new InvalidOperationException($"WebP 编码失败: {error}");
+        }
+
+        return (buffer[..written], "image/webp", ".webp");
+    }
+
+    private static (byte[] Bytes, string MediaType, string Ext) EncodeGif(
+        byte[] rgba, int width, int height, int stride)
+    {
+        var capacity = ImageCodec.GetMaxEncodedSize(width, height, ImgCs.ImageFormat.Gif);
+        var buffer = new byte[capacity];
+        if (!ImageCodec.TryEncodeGif(rgba, width, height, stride,
+                GifEncodeOptions.Default, buffer, out var written, out var error))
+        {
+            throw new InvalidOperationException($"GIF 编码失败: {error}");
+        }
+
+        return (buffer[..written], "image/gif", ".gif");
     }
 }
