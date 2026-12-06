@@ -5,19 +5,33 @@
   "known_regressions": [],
   "arch_reference": {
     "updated": "2026-12-06",
-    "source": "GitHub Actions run 47655774296 @ 35da4cb（main），workflow perf-arch，两臂同窗口各跑一次",
-    "scope": "linux-x64 @ ubuntu-22.04 与 linux-arm64 @ ubuntu-22.04-arm；同一 perf 套件、JIT 口径（dotnet run）、套件单轮；两臂实测均为 Ubuntu 22.04.5 LTS / .NET 11.0.0",
-    "note": "两臂是不同物理机，比值反映 GitHub 两个 runner 池的差异，不等于纯架构差异，也不可直接外推到本地 Apple Silicon 或自建 arm 服务器。10000 页项两臂标准差均超过 20%，幅度只作量级参考；方向由 1000 页项支撑（arm64 标准差 8.06ms，x64 60.43ms）。本段不参与 perf gate 判定（PerfCommand 只读 metrics），arm 门禁分档待后续决定。",
+    "source": "perf-arch 五轮：r1 47655774296 @ 35da4cb；r2 47656666230、r3 47657184864、r4 47657193357、r5 47657201840 @ 246287c（r2 起含硬件指纹）",
+    "scope": "linux-x64 @ ubuntu-22.04 与 linux-arm64 @ ubuntu-22.04-arm；同一 perf 套件、JIT 口径（dotnet run）、每轮套件单跑一次；五轮是五次独立的机器分配",
+    "hardware": {
+      "linux-x64": {
+        "observed_cpus": ["AMD EPYC 9V74 (Zen 5)", "AMD EPYC 7763 (Zen 3)", "Intel Xeon Platinum 8573C (Emerald Rapids)"],
+        "topology": "2 物理核 x 2 SMT = 4 逻辑 CPU，五轮一致",
+        "l3_cache_mib": "32（EPYC）或 260（Xeon 8573C）",
+        "dd_4k_dsync_mb_s": "9.3 ~ 14.3"
+      },
+      "linux-arm64": {
+        "observed_cpus": ["ARM Neoverse N2 类（Azure Cobalt 100；lscpu Model name 为空，Flags 含 sve2/i8mm/bf16）"],
+        "topology": "4 物理核 x 1 线程 = 4 逻辑 CPU，五轮一致",
+        "l3_cache_mib": "96 或 128",
+        "dd_4k_dsync_mb_s": "7.0 ~ 17.8"
+      }
+    },
+    "verdict": "五轮中位 arm 在 8/9 项更快（0.69~0.82），模板渲染 0.93 接近持平；但单轮比值区间 0.25~2.56 跨 1，单轮结果不可用于架构结论。主因是物理核数（arm 4 真核 vs x64 2 真核 + SMT）与 x64 池 CPU 异质，叠加存储争用（写速 2.5 倍波动）。本段不参与 perf gate 判定（PerfCommand 只读 metrics）。",
     "metrics": {
-      "site_build_100": { "linux_x64_ms": 59.96, "linux_arm64_ms": 48.08, "arm_over_x64": 0.802 },
-      "site_build_500": { "linux_x64_ms": 275.33, "linux_arm64_ms": 191.33, "arm_over_x64": 0.695 },
-      "site_build_1000": { "linux_x64_ms": 460.25, "linux_arm64_ms": 319.51, "arm_over_x64": 0.694 },
-      "site_build_10000": { "linux_x64_ms": 2287.89, "linux_arm64_ms": 1702.67, "arm_over_x64": 0.744 },
-      "complex_theme_1000": { "linux_x64_ms": 325.98, "linux_arm64_ms": 251.78, "arm_over_x64": 0.772 },
-      "incremental_build": { "linux_x64_ms": 17.26, "linux_arm64_ms": 13.72, "arm_over_x64": 0.795 },
-      "markdown_parse_1000": { "linux_x64_ms": 6.95, "linux_arm64_ms": 5.28, "arm_over_x64": 0.760 },
-      "template_render_1000": { "linux_x64_ms": 25.97, "linux_arm64_ms": 21.73, "arm_over_x64": 0.837 },
-      "concurrent_build": { "linux_x64_ms": 185.6, "linux_arm64_ms": 141.41, "arm_over_x64": 0.762 }
+      "site_build_100": { "ratios": [0.802, 0.809, 0.515, 0.955, 0.281], "median": 0.802, "min": 0.281, "max": 0.955 },
+      "site_build_500": { "ratios": [0.695, 0.954, 0.674, 1.143, 0.252], "median": 0.695, "min": 0.252, "max": 1.143 },
+      "site_build_1000": { "ratios": [0.694, 1.076, 0.677, 1.553, 0.388], "median": 0.694, "min": 0.388, "max": 1.553 },
+      "site_build_10000": { "ratios": [0.744, 0.99, 0.756, 1.396, 0.497], "median": 0.756, "min": 0.497, "max": 1.396 },
+      "complex_theme_1000": { "ratios": [0.772, 0.775, 0.537, 1.265, 0.48], "median": 0.772, "min": 0.48, "max": 1.265 },
+      "incremental_build": { "ratios": [0.795, 1.156, 0.802, 2.559, 0.759], "median": 0.802, "min": 0.759, "max": 2.559 },
+      "markdown_parse_1000": { "ratios": [0.76, 1.159, 0.815, 1.194, 0.414], "median": 0.815, "min": 0.414, "max": 1.194 },
+      "template_render_1000": { "ratios": [0.837, 1.296, 0.931, 1.317, 0.753], "median": 0.931, "min": 0.753, "max": 1.317 },
+      "concurrent_build": { "ratios": [0.762, 1.132, 0.774, 1.114, 0.556], "median": 0.774, "min": 0.556, "max": 1.132 }
     }
   },
   "metrics": {
