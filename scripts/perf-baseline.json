@@ -3,6 +3,23 @@
   "note": "0.4.0 换代重录（.NET 11 / SDK 11.0.100）。本轮 perf gate 实测全部优于 2026-09-25 基线（-3.6% 到 -74.5%），旧基线的 20% 阈值实际允许 3.6-4.7 倍退化，棘轮已失效，故整体重录。归因边界：site_build_10000 由 6694ms 降到 1719.3ms，其中约 1578ms 来自 CleanOutput 默认变更（2026-10-22 起不再每次删输出；本机探针删 10000 个小文件 3 次为 1538/1571/1624ms），其余差异（.NET 11 运行时与写盘、渲染优化的混合）未做端点实验，标 [推断]。template_render_1000 实测 16.6ms（+10.3%）仍在阈值内，按棘轮语义不上调，维持 15ms 基线；若后续出现 >18ms 需端点实验区分环境与回归。2026-09-25 的三条 known_regressions 随换代关闭，原文见 git 历史。门禁只拦显著劣化（超阈值 20%），不拦噪声。",
   "threshold_percent": 20,
   "known_regressions": [],
+  "arch_reference": {
+    "updated": "2026-12-06",
+    "source": "GitHub Actions run 47655774296 @ 35da4cb（main），workflow perf-arch，两臂同窗口各跑一次",
+    "scope": "linux-x64 @ ubuntu-22.04 与 linux-arm64 @ ubuntu-22.04-arm；同一 perf 套件、JIT 口径（dotnet run）、套件单轮；两臂实测均为 Ubuntu 22.04.5 LTS / .NET 11.0.0",
+    "note": "两臂是不同物理机，比值反映 GitHub 两个 runner 池的差异，不等于纯架构差异，也不可直接外推到本地 Apple Silicon 或自建 arm 服务器。10000 页项两臂标准差均超过 20%，幅度只作量级参考；方向由 1000 页项支撑（arm64 标准差 8.06ms，x64 60.43ms）。本段不参与 perf gate 判定（PerfCommand 只读 metrics），arm 门禁分档待后续决定。",
+    "metrics": {
+      "site_build_100": { "linux_x64_ms": 59.96, "linux_arm64_ms": 48.08, "arm_over_x64": 0.802 },
+      "site_build_500": { "linux_x64_ms": 275.33, "linux_arm64_ms": 191.33, "arm_over_x64": 0.695 },
+      "site_build_1000": { "linux_x64_ms": 460.25, "linux_arm64_ms": 319.51, "arm_over_x64": 0.694 },
+      "site_build_10000": { "linux_x64_ms": 2287.89, "linux_arm64_ms": 1702.67, "arm_over_x64": 0.744 },
+      "complex_theme_1000": { "linux_x64_ms": 325.98, "linux_arm64_ms": 251.78, "arm_over_x64": 0.772 },
+      "incremental_build": { "linux_x64_ms": 17.26, "linux_arm64_ms": 13.72, "arm_over_x64": 0.795 },
+      "markdown_parse_1000": { "linux_x64_ms": 6.95, "linux_arm64_ms": 5.28, "arm_over_x64": 0.760 },
+      "template_render_1000": { "linux_x64_ms": 25.97, "linux_arm64_ms": 21.73, "arm_over_x64": 0.837 },
+      "concurrent_build": { "linux_x64_ms": 185.6, "linux_arm64_ms": 141.41, "arm_over_x64": 0.762 }
+    }
+  },
   "metrics": {
     "site_build_100": {
       "label": "小型站点构建 100 页",
