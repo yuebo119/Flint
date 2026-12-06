@@ -1,0 +1,39 @@
+# 跨架构性能基线采集：同一 perf 套件在 x64 与 arm64 同窗口各跑一次。
+# 只在手动 dispatch 触发，不进 nightly（避免每日多占两臂）。
+# 不设绝对阈值：两臂 CPU 型号不同，绝对毫秒不可比，可重复的指标是
+# 同窗口比值。报告上传后由维护者解析入库（scripts/perf-baseline.json
+# 目前只有 win-x64 口径，arm 分档待数据确认后再做）。
+name: perf-arch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  perf:
+    name: perf-${{ matrix.rid }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            rid: linux-x64
+          - os: ubuntu-22.04-arm
+            rid: linux-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: 性能套件（9 项基线对应测量，JIT 口径，与 perf gate 同一套件）
+        # 套件内部构建测试站点到临时目录，不依赖 sass/lightningcss 外部 CLI
+        run: dotnet run --project src/Flint.DevTools -c Release -- perf run --output "TestResults/perf-report.html"
+      - name: 上传报告（保留 30 天）
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-report-${{ matrix.rid }}
+          path: TestResults/perf-report.html
+          retention-days: 30
