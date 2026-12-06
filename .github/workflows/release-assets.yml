@@ -25,14 +25,27 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            rid: win-x64
-          - os: ubuntu-latest
+          # 五臂全部钉在 .NET 11 官方最低支持的系统版本上（用户裁决
+          # 2026-12-06），让 AOT 产物覆盖该平台的全部受支持系统：
+          # - ubuntu-22.04 / 22.04-arm：.NET 11 最低 Ubuntu；arm64 runner
+          #   没有更老版本可选。AOT 链接的是构建机 glibc，22.04 产物可跑
+          #   22.04 及以后
+          # - windows-2022：GitHub 能拿到的最老 Windows runner，SDK 比
+          #   Server 2025（现 windows-latest，VS2026 镜像）保守
+          # - macos-15-intel / macos-15：.NET 11 最低 macOS 15；显式写 15
+          #   不受 latest 漂移到 macOS 26（min target 抬高）影响。osx-x64
+          #   改在 Intel runner 上原生构建，不再从 arm64 交叉
+          # linux-arm64 为新增臂：此前无该发行资产
+          - os: ubuntu-22.04
             rid: linux-x64
-          - os: macos-latest
-            rid: osx-arm64
-          - os: macos-latest
+          - os: ubuntu-22.04-arm
+            rid: linux-arm64
+          - os: windows-2022
+            rid: win-x64
+          - os: macos-15-intel
             rid: osx-x64
+          - os: macos-15
+            rid: osx-arm64
     env:
       TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
     steps:
