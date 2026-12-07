@@ -50,9 +50,8 @@ Flint 0.4.0 及之前使用 SixLabors.ImageSharp 3.1.12，原因是 ImageSharp �
   位置等信息不再随产物分发）
 - WebP 有损编码质量低于 ImageSharp 基线（PSNR 差 -3.0 dB、体积最差 1.49×，
   ImgCs ADR-026 已登记该差距并按发布裁决公开）
-- 动画 GIF 在资产管线（ImageProcessor）走逐帧枚举 + 重建路径（每帧整画布，
-  体积大于帧差编码）；模板层 `images` 变换对动画 GIF 取首帧（旧 ImageSharp
-  路径会保留帧，属已知退化，主题侧动画资源少见）
+- 动画 GIF 在资产管线（ImageProcessor）与模板层 `images` 变换中均走逐帧枚举
+  + 重建路径（每帧整画布，体积大于帧差编码）
 
 ## 外部二进制依赖（不随 Flint 分发）
 

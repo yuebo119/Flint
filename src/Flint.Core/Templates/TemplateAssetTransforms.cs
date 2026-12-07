@@ -301,12 +301,47 @@ public static class TemplateAssetTransforms
         string baseUrl,
         ReadOnlyMemory<byte> bytes)
     {
-        var pixels = DecodeWhitelisted(bytes, out var ow, out var oh);
         var op = opName.ToLowerInvariant();
+        var sourceFormat = ImageCodec.DetectFormat(bytes.Span);
 
-        byte[] outPixels;
-        int outW;
-        int outH;
+        // 动画 GIF：源多帧且输出仍为 GIF 时逐帧变换（旧 ImageSharp 路径同样保留帧）；
+        // 输出转 PNG/JPEG 时首帧即合理结果，走静态路径
+        if (sourceFormat == ImgCs.ImageFormat.Gif && spec.Format is null or "gif")
+        {
+            var animated = TryTransformAnimatedGif(bytes, op, spec, out var animWidth, out var animHeight);
+            if (animated is not null)
+            {
+                return BuildResource(source, op, spec, baseUrl, animated, "image/gif", ".gif", animWidth, animHeight);
+            }
+        }
+
+        var pixels = DecodeWhitelisted(bytes, out var ow, out var oh);
+        var plan = PlanGeometry(op, spec, ow, oh);
+        var outPixels = ApplyPlan(pixels, ow, oh, plan);
+        var (outBytes, mediaType, ext) = EncodeImage(
+            outPixels, plan.OutputWidth, plan.OutputHeight, spec.Format, bytes.Span);
+        return BuildResource(source, op, spec, baseUrl, outBytes, mediaType, ext,
+            plan.OutputWidth, plan.OutputHeight);
+    }
+
+    /// <summary>几何变换计划：先缩放（可省略）再裁剪（可省略），尺寸全部在计划期确定。
+    /// 静态与动画路径共用同一套公式，保证两种产物在相同 spec 下尺寸一致</summary>
+    private readonly record struct GeometryPlan(
+        int OutputWidth,
+        int OutputHeight,
+        int ResizeWidth,
+        int ResizeHeight,
+        int CropX,
+        int CropY,
+        int CropWidth,
+        int CropHeight);
+
+    private static GeometryPlan PlanGeometry(
+        string op,
+        (int? Width, int? Height, string? Format) spec,
+        int ow,
+        int oh)
+    {
         if (op is "resize" or "fit")
         {
             // 等比：单维按比例；两维 contain（取较小缩放比）
@@ -323,11 +358,12 @@ public static class TemplateAssetTransforms
             {
                 scale = (double)spec.Height!.Value / oh;
             }
-            outW = Math.Max(1, (int)Math.Round(ow * scale));
-            outH = Math.Max(1, (int)Math.Round(oh * scale));
-            outPixels = ResizeTo(pixels, ow, oh, outW, outH);
+            var outW = Math.Max(1, (int)Math.Round(ow * scale));
+            var outH = Math.Max(1, (int)Math.Round(oh * scale));
+            return new GeometryPlan(outW, outH, outW, outH, 0, 0, 0, 0);
         }
-        else if (op is "fill")
+
+        if (op is "fill")
         {
             // cover：缺维按原比例补齐，等比覆盖后居中裁到精确尺寸
             var targetW = spec.Width ?? (int)Math.Round(ow * (spec.Height!.Value / (double)oh));
@@ -335,30 +371,97 @@ public static class TemplateAssetTransforms
             var cover = Math.Max((double)targetW / ow, (double)targetH / oh);
             var coverW = Math.Max(targetW, (int)Math.Ceiling(ow * cover));
             var coverH = Math.Max(targetH, (int)Math.Ceiling(oh * cover));
-            var covered = ResizeTo(pixels, ow, oh, coverW, coverH);
-            outPixels = CropTo(covered, coverW, coverH,
+            return new GeometryPlan(targetW, targetH, coverW, coverH,
                 (coverW - targetW) / 2, (coverH - targetH) / 2, targetW, targetH);
-            outW = targetW;
-            outH = targetH;
         }
-        else
+
+        // crop：中心裁出目标比例的最大矩形（不放大不缩小）
+        var ratioW = spec.Width ?? ow;
+        var ratioH = spec.Height ?? oh;
+        var cropScale = Math.Min(ow / (double)ratioW, oh / (double)ratioH);
+        var rectW = Math.Min(ow, (int)Math.Round(ratioW * cropScale));
+        var rectH = Math.Min(oh, (int)Math.Round(ratioH * cropScale));
+        return new GeometryPlan(rectW, rectH, 0, 0,
+            (ow - rectW) / 2, (oh - rectH) / 2, rectW, rectH);
+    }
+
+    /// <summary>按计划执行变换（ResizeWidth=0 表只裁不缩；CropWidth=0 表只缩不裁）</summary>
+    private static byte[] ApplyPlan(byte[] pixels, int sourceWidth, int sourceHeight, in GeometryPlan plan)
+    {
+        if (plan.ResizeWidth == 0)
         {
-            // crop：中心裁出目标比例的最大矩形（不放大不缩小）
-            var ratioW = spec.Width ?? ow;
-            var ratioH = spec.Height ?? oh;
-            var scale = Math.Min(ow / (double)ratioW, oh / (double)ratioH);
-            var rectW = Math.Min(ow, (int)Math.Round(ratioW * scale));
-            var rectH = Math.Min(oh, (int)Math.Round(ratioH * scale));
-            outPixels = CropTo(pixels, ow, oh,
-                (ow - rectW) / 2, (oh - rectH) / 2, rectW, rectH);
-            outW = rectW;
-            outH = rectH;
+            return CropTo(pixels, sourceWidth, sourceHeight,
+                plan.CropX, plan.CropY, plan.CropWidth, plan.CropHeight);
         }
 
-        // 编码：格式 token 或原格式（同格式重编码，质量 85 与构建期管线一致）
-        var (outBytes, mediaType, ext) = EncodeImage(outPixels, outW, outH, spec.Format, bytes.Span);
+        var resized = plan.ResizeWidth == sourceWidth && plan.ResizeHeight == sourceHeight
+            ? pixels
+            : ResizeTo(pixels, sourceWidth, sourceHeight, plan.ResizeWidth, plan.ResizeHeight);
 
-        // 指纹命名（同参数同内容 = 同名，--cache 二次构建免写盘）
+        return plan.CropWidth == 0
+            ? resized
+            : CropTo(resized, plan.ResizeWidth, plan.ResizeHeight,
+                plan.CropX, plan.CropY, plan.CropWidth, plan.CropHeight);
+    }
+
+    /// <summary>动画 GIF 逐帧变换并重建；返回 null 表示非多帧（回落静态路径）。
+    /// 每帧整画布 + 逐帧重建，体积大于帧差编码（与资产管线同口径，已登记）</summary>
+    private static byte[]? TryTransformAnimatedGif(
+        ReadOnlyMemory<byte> bytes,
+        string op,
+        (int? Width, int? Height, string? Format) spec,
+        out int outWidth,
+        out int outHeight)
+    {
+        var frames = new List<AnimationFrame>();
+        if (!ImageCodec.TryEnumerateFrames(bytes.Span, frames, out var canvas, out _) || frames.Count <= 1)
+        {
+            outWidth = 0;
+            outHeight = 0;
+            return null;
+        }
+
+        var plan = PlanGeometry(op, spec, canvas.Width, canvas.Height);
+        var transformedFrames = new AnimationFrame[frames.Count];
+        for (var i = 0; i < frames.Count; i++)
+        {
+            var frame = frames[i];
+            var transformed = ApplyPlan(frame.Pixels.ToArray(), canvas.Width, canvas.Height, plan);
+            transformedFrames[i] = new AnimationFrame(
+                transformed, frame.DelayMilliseconds, 0, 0, plan.OutputWidth, plan.OutputHeight);
+        }
+
+        var capacity = ImageCodec.GetMaxEncodedSizeGifFrames(plan.OutputWidth, plan.OutputHeight, frames.Count);
+        var output = new byte[capacity];
+        if (!ImageCodec.TryEncodeGifFrames(
+                transformedFrames,
+                plan.OutputWidth,
+                plan.OutputHeight,
+                GifAnimationEncodeOptions.Default,
+                output,
+                out var written,
+                out var error))
+        {
+            throw new InvalidOperationException($"动画 GIF 编码失败: {error}");
+        }
+
+        outWidth = plan.OutputWidth;
+        outHeight = plan.OutputHeight;
+        return output.AsSpan(0, written).ToArray();
+    }
+
+    /// <summary>产物登记：指纹命名（同参数同内容 = 同名，--cache 二次构建免写盘）</summary>
+    private static TemplateResource BuildResource(
+        TemplateResource source,
+        string op,
+        (int? Width, int? Height, string? Format) spec,
+        string baseUrl,
+        byte[] outBytes,
+        string mediaType,
+        string ext,
+        int outW,
+        int outH)
+    {
         var nameHash = System.Security.Cryptography.SHA256.HashData(outBytes);
         var file = System.IO.Path.GetFileNameWithoutExtension(source.Name);
         var dir = System.IO.Path.GetDirectoryName(source.Name)?.Replace((char)92, '/') ?? "";
