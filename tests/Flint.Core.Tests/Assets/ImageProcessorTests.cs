@@ -590,9 +590,10 @@ public class ImageProcessorTests
     }
 
     [Fact]
-    public async Task ProcessAsync_CMYK颜色空间的JPEG应该给出可操作错误()
+    public async Task ProcessAsync_CMYK颜色空间的JPEG应该正常解码()
     {
-        // 旧 ImageSharp 可解 CMYK；imgcs 明确不支持，错误信息必须指向可操作的转换动作
+        // imgcs 0.2.0 起支持 CMYK/YCCK（ADR-033）。PIL 样本 CMYK (0,128,128,0)
+        // 按 Adobe 约定转换为 sRGB 后约为 (255,127,127)
         var asset = new AssetFile
         {
             SourcePath = "cmyk.jpg",
@@ -601,9 +602,57 @@ public class ImageProcessorTests
             ModifiedTime = DateTimeOffset.UtcNow
         };
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
-            async () => await _processor.ProcessAsync(asset, ImageProcessingOptions.Default).ConfigureAwait(false));
-        Assert.Contains("CMYK", ex.Message, StringComparison.Ordinal);
+        var result = await _processor.ProcessAsync(asset, ImageProcessingOptions.Default);
+
+        var (width, height) = TestImageFactory.Dimensions(result.Content);
+        Assert.Equal(16, width);
+        Assert.Equal(16, height);
+        var (r, g, b, _) = TestImageFactory.PixelAt(result.Content, 0, 0);
+        Assert.InRange(r, 250, 255);
+        Assert.InRange(g, 120, 135);
+        Assert.InRange(b, 120, 135);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_APNG有变换应该保留帧()
+    {
+        // imgcs 0.2.0 起提供 APNG 帧编码，有尺寸变换时不再退化为首帧
+        var asset = new AssetFile
+        {
+            SourcePath = "anim.png",
+            MediaType = "image/png",
+            Content = TestImageFactory.AnimatedPng,
+            ModifiedTime = DateTimeOffset.UtcNow
+        };
+
+        var result = await _processor.ProcessAsync(asset, new ImageProcessingOptions { Width = 10 });
+
+        var frames = new List<ImgCs.AnimationFrame>();
+        Assert.True(ImgCs.ImageCodec.TryEnumerateFrames(result.Content.Span, frames, out var canvas, out _));
+        Assert.Equal(2, frames.Count);
+        Assert.Equal(10, canvas.Width);
+        Assert.Equal(5, canvas.Height);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_动画WebP有变换应该保留帧()
+    {
+        // imgcs 0.2.0 起提供动画 WebP 帧编码；产物为有损，只断言帧数与画布
+        var asset = new AssetFile
+        {
+            SourcePath = "anim.webp",
+            MediaType = "image/webp",
+            Content = TestImageFactory.AnimatedWebp,
+            ModifiedTime = DateTimeOffset.UtcNow
+        };
+
+        var result = await _processor.ProcessAsync(asset, new ImageProcessingOptions { Width = 10 });
+
+        var frames = new List<ImgCs.AnimationFrame>();
+        Assert.True(ImgCs.ImageCodec.TryEnumerateFrames(result.Content.Span, frames, out var canvas, out _));
+        Assert.Equal(2, frames.Count);
+        Assert.Equal(10, canvas.Width);
+        Assert.Equal(5, canvas.Height);
     }
 
     [Fact]

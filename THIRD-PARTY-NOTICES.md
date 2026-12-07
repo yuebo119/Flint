@@ -32,7 +32,7 @@ Flint 0.4.0 及之前使用 SixLabors.ImageSharp 3.1.12，原因是 ImageSharp �
 构成「升级被许可阻断、留旧版带漏洞」的死结。当时的缓解是解码格式白名单
 （PNG/JPEG/GIF/WebP/BMP）把 TIFF 等不可达解码器排除在攻击面之外。
 
-2026-12-07 迁移到 ImgCs 0.1.0（MIT，纯托管，NativeAOT 兼容，零第三方运行时依赖），
+2026-12-07 迁移到 ImgCs（0.1.0，2026-12-08 升级 0.2.0；MIT，纯托管，NativeAOT 兼容，零第三方运行时依赖），
 同时：
 
 - 移除 `SixLabors.ImageSharp` 包引用与 `Directory.Build.props` 中为该版本登记的
@@ -42,25 +42,25 @@ Flint 0.4.0 及之前使用 SixLabors.ImageSharp 3.1.12，原因是 ImageSharp �
 - 保留解码白名单（13 种格式 → 5 种允许格式），TIFF/QOI/TGA/PBM/ICO 等解码器
   仍不可达
 
-已知行为差异（迁移时登记）：
+已知行为差异（迁移与 0.2.0 适配后登记）：
 
 - 缩放与编码产物字节全部变化（重采样内核从浮点 Lanczos3 换为 Q16 定点两趟实现），
   站点指纹 URL 与 `--cache` 缓存首轮全量失效
 - 图像编码不再回写 EXIF/ICC 元数据。EXIF Orientation 改为解码时转正（`DecoderOptions
   ApplyOrientation`），产物没有 EXIF 但浏览器显示方向与原图一致；ICC 色彩配置丢失，
   非 sRGB 源（Adobe RGB/P3）重编码后按 sRGB 解释
-- JPEG 编码固定 4:4:4 色度（旧实现 ImageSharp 默认 4:2:0）。色度质量提升（PNG 源
-  转 JPEG 的纯色/高对比图 PSNR 从 16-37 dB 提升到 50-53 dB），照片体积约 +5%
-  （3840×2160 样本 740 KB 对 705 KB），照片 PSNR 与旧基线持平（46.2 对 46.4 dB）
-- WebP 有损编码质量低于 ImageSharp 基线（照片样本 PSNR 41.2 对 43.4 dB，体积约
-  -40%；高频图案体积反而更大），ImgCs ADR-026 已登记该差距并按发布裁决公开
-- GIF 动画：无尺寸变换时直通原字节（保留帧、延迟与循环次数）；有变换时逐帧重建
-  （每帧整画布，体积大于帧差编码），循环次数从源 GIF 的 NETSCAPE2.0 扩展保留
-- APNG 与动画 WebP：无尺寸变换且输出原格式时直通原字节保留动画（imgcs 没有这两类
-  编码器）；有变换或转格式时取首帧
-- CMYK/YCCK 与算术编码/12 位 JPEG 不受支持（旧 ImageSharp 可解 CMYK）。资产管线
-  在 `FailOnProcessingError=false` 时回退直通原图；模板 `images` 变换会抛出带
-  「先转换为 sRGB JPEG」提示的错误
+- JPEG 编码固定 4:4:4 色度（基线默认 4:2:0）。保持 4:4:4 的原因：imgcs 的 4:2:0
+  色度路径弱于基线（PIL 标准解码：JPEG 源纯色 31-47 dB 对基线 50-99 dB，棋盘
+  22.3 对 43.2 dB）。4:4:4 下照片 PSNR 与基线持平（46.2 对 46.3 dB）、体积 +5%
+  （3840×2160 样本 740 KB 对 705 KB），PNG 源纯色图从 16.4 dB 提升到 52.9 dB
+- WebP 有损编码：0.2.0 质量追平基线（照片样本 43.5 对 43.4 dB），q85 档体积比基线
+  高约 67%（356 KB 对 213 KB）；ADR-026 按 q75 判定的体积与 PSNR 在发布判据内
+- 动画容器（GIF / APNG / 动画 WebP）：无尺寸变换且输出原格式时直通原字节，保留帧、
+  延迟与循环次数；同格式有变换时逐帧变换后按容器重建（三种容器 0.2.0 起均支持），
+  每帧整画布、体积大于帧差编码；循环次数统一由 `TryReadAnimationInfo` 从源容器读取
+  （GIF NETSCAPE2.0 / APNG acTL / 动画 WebP ANIM）
+- CMYK/YCCK JPEG 自 0.2.0 起支持（ADR-033），与基线解码结果一致；算术编码、
+  12 位 JPEG 仍不受支持，资产管线回退直通原图、模板变换抛出可操作错误
 - BMP 直通；16 位 PNG 解码后按 8 位输出（网页展示无差异）
 - Pad 模式：旧实现因保留 RGB24 像素格式丢失 alpha（角落为黑色不透明），新实现输出
   透明填充（调色板 + tRNS）

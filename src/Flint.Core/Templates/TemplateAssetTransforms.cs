@@ -311,14 +311,23 @@ public static class TemplateAssetTransforms
         var op = opName.ToLowerInvariant();
         var sourceFormat = ImageCodec.DetectFormat(bytes.Span);
 
-        // 动画 GIF：源多帧且输出仍为 GIF 时逐帧变换（旧 ImageSharp 路径同样保留帧）；
-        // 输出转 PNG/JPEG 时首帧即合理结果，走静态路径
-        if (sourceFormat == ImgCs.ImageFormat.Gif && spec.Format is null or "gif")
+        // 动画容器（GIF / APNG / 动画 WebP）：源多帧且输出格式与源一致时逐帧变换后
+        // 按容器重建（imgcs 0.2.0 起三种都支持）；转其他格式时首帧即合理结果
+        if (sourceFormat is ImgCs.ImageFormat.Gif or ImgCs.ImageFormat.Png or ImgCs.ImageFormat.Webp
+            && ResolveAnimatedOutput(spec.Format, sourceFormat) == sourceFormat)
         {
-            var animated = TryTransformAnimatedGif(bytes, op, spec, out var animWidth, out var animHeight);
+            var animated = TryTransformAnimated(
+                bytes, op, spec, sourceFormat, out var animWidth, out var animHeight);
             if (animated is not null)
             {
-                return BuildResource(source, op, spec, baseUrl, animated, "image/gif", ".gif", animWidth, animHeight);
+                var (animMedia, animExt) = sourceFormat switch
+                {
+                    ImgCs.ImageFormat.Gif => ("image/gif", ".gif"),
+                    ImgCs.ImageFormat.Png => ("image/png", ".png"),
+                    _ => ("image/webp", ".webp"),
+                };
+                return BuildResource(source, op, spec, baseUrl, animated, animMedia, animExt,
+                    animWidth, animHeight);
             }
         }
 
@@ -411,12 +420,14 @@ public static class TemplateAssetTransforms
                 plan.CropX, plan.CropY, plan.CropWidth, plan.CropHeight);
     }
 
-    /// <summary>动画 GIF 逐帧变换并重建；返回 null 表示非多帧（回落静态路径）。
-    /// 每帧整画布 + 逐帧重建，体积大于帧差编码（与资产管线同口径，已登记）</summary>
-    private static byte[]? TryTransformAnimatedGif(
+    /// <summary>动画容器逐帧变换并重建（GIF / APNG / 动画 WebP 按源格式编码）；
+    /// 返回 null 表示非多帧（回落静态路径）。每帧整画布 + 逐帧重建，
+    /// 体积大于帧差编码（与资产管线同口径，已登记）</summary>
+    private static byte[]? TryTransformAnimated(
         ReadOnlyMemory<byte> bytes,
         string op,
         (int? Width, int? Height, string? Format) spec,
+        ImgCs.ImageFormat format,
         out int outWidth,
         out int outHeight)
     {
@@ -438,24 +449,71 @@ public static class TemplateAssetTransforms
                 transformed, frame.DelayMilliseconds, 0, 0, plan.OutputWidth, plan.OutputHeight);
         }
 
-        var capacity = ImageCodec.GetMaxEncodedSizeGifFrames(plan.OutputWidth, plan.OutputHeight, frames.Count);
-        var output = new byte[capacity];
-        if (!ImageCodec.TryEncodeGifFrames(
-                transformedFrames,
-                plan.OutputWidth,
-                plan.OutputHeight,
-                GifAnimationEncodeOptions.Default,
-                output,
-                out var written,
-                out var error))
+        var loopCount = ImageCodec.TryReadAnimationInfo(bytes.Span, out var animationInfo, out _)
+            ? animationInfo.LoopCount
+            : 0;
+
+        byte[] output;
+        int written;
+        EncodeError error;
+        switch (format)
         {
-            throw new InvalidOperationException($"动画 GIF 编码失败: {error}");
+            case ImgCs.ImageFormat.Gif:
+                output = new byte[ImageCodec.GetMaxEncodedSizeGifFrames(plan.OutputWidth, plan.OutputHeight, frames.Count)];
+                if (!ImageCodec.TryEncodeGifFrames(
+                        transformedFrames, plan.OutputWidth, plan.OutputHeight,
+                        new GifAnimationEncodeOptions { LoopCount = loopCount },
+                        output, out written, out error))
+                {
+                    throw new InvalidOperationException($"动画 GIF 编码失败: {error}");
+                }
+
+                break;
+
+            case ImgCs.ImageFormat.Png:
+                output = new byte[ImageCodec.GetMaxEncodedSizePngFrames(plan.OutputWidth, plan.OutputHeight, frames.Count)];
+                if (!ImageCodec.TryEncodePngFrames(
+                        transformedFrames, plan.OutputWidth, plan.OutputHeight,
+                        new ApngEncodeOptions { LoopCount = loopCount },
+                        output, out written, out error))
+                {
+                    throw new InvalidOperationException($"动画 APNG 编码失败: {error}");
+                }
+
+                break;
+
+            case ImgCs.ImageFormat.Webp:
+                output = new byte[ImageCodec.GetMaxEncodedSizeWebpFrames(plan.OutputWidth, plan.OutputHeight, frames.Count)];
+                if (!ImageCodec.TryEncodeWebpFrames(
+                        transformedFrames, plan.OutputWidth, plan.OutputHeight,
+                        new WebpAnimationEncodeOptions { LoopCount = loopCount, Quality = 85 },
+                        output, out written, out error))
+                {
+                    throw new InvalidOperationException($"动画 WebP 编码失败: {error}");
+                }
+
+                break;
+
+            default:
+                outWidth = 0;
+                outHeight = 0;
+                return null;
         }
 
         outWidth = plan.OutputWidth;
         outHeight = plan.OutputHeight;
         return output.AsSpan(0, written).ToArray();
     }
+
+    /// <summary>spec 的格式 token 对应的目标格式；缺省为源格式（动画路径只在同格式时启用）</summary>
+    private static ImgCs.ImageFormat ResolveAnimatedOutput(string? formatToken, ImgCs.ImageFormat sourceFormat) =>
+        formatToken switch
+        {
+            "gif" => ImgCs.ImageFormat.Gif,
+            "png" => ImgCs.ImageFormat.Png,
+            "webp" => ImgCs.ImageFormat.Webp,
+            _ => sourceFormat,
+        };
 
     /// <summary>产物登记：指纹命名（同参数同内容 = 同名，--cache 二次构建免写盘）</summary>
     private static TemplateResource BuildResource(
@@ -611,6 +669,7 @@ public static class TemplateAssetTransforms
             _ => "jpg",
         });
         var stride = width * 4;
+        // 与 ImageProcessor 同口径：固定 4:4:4（imgcs 4:2:0 的色度重采样质量不足）
         return effective switch
         {
             "png" => EncodePng(rgba, width, height, stride),

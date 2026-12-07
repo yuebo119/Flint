@@ -62,10 +62,9 @@ public sealed class ImageProcessor : IImageProcessor
         var canvasHeight = 0;
 
         // 动画容器（GIF / APNG / 动画 WebP）：
-        // - 原格式且无尺寸变换：直通原字节，保留动画。imgcs 没有 APNG 与动画 WebP
-        //   编码器；动画 WebP 连 TryReadInfo 都不支持（ANMF 容器），直通同时绕开该限制
-        // - GIF 且有变换：逐帧重建（imgcs 有 GIF 动画编码器，保留帧延迟与循环次数）
-        // - APNG / 动画 WebP 且有变换或转格式：取首帧继续静态处理
+        // - 原格式且无尺寸变换：直通原字节，保留动画（免一次解码 + 编码）
+        // - 同格式且有变换：逐帧变换后按容器重新编码（imgcs 0.2.0 起三种都支持）
+        // - 转其他格式：取首帧走静态路径
         if (sourceFormat is CsImageFormat.Gif or CsImageFormat.Png or CsImageFormat.Webp)
         {
             var frames = new List<AnimationFrame>();
@@ -80,13 +79,13 @@ public sealed class ImageProcessor : IImageProcessor
                     content = image.Content.ToArray();
                     (mediaType, extension) = FormatMedia(sourceFormat);
                 }
-                else if (sourceFormat == CsImageFormat.Gif && outputFormat == CsImageFormat.Gif)
+                else if (outputFormat == sourceFormat)
                 {
-                    content = TryEncodeAnimatedGif(image.Content, options, cancellationToken);
+                    content = TryEncodeAnimated(
+                        image.Content, frames, canvas, sourceFormat, options, cancellationToken);
                     if (content is not null)
                     {
-                        mediaType = "image/gif";
-                        extension = ".gif";
+                        (mediaType, extension) = FormatMedia(sourceFormat);
                     }
                 }
 
@@ -385,20 +384,19 @@ public sealed class ImageProcessor : IImageProcessor
     }
 
     /// <summary>
-    /// 动画 GIF 编码：枚举全部帧 → 逐帧缩放（无尺寸变换时原样）→ 整体重编码。
-    /// 返回 null 表示不是多帧动画（回落到静态单帧路径）。
+    /// <summary>
+    /// 同格式动画重建：逐帧按目标尺寸变换后按容器重新编码。
+    /// 循环次数取源容器（GIF NETSCAPE2.0 / APNG acTL / WebP ANIM），由
+    /// TryReadAnimationInfo 统一读取；返回 null 表示输入不是多帧动画。
     /// </summary>
-    private static byte[]? TryEncodeAnimatedGif(
+    private static byte[]? TryEncodeAnimated(
         ReadOnlyMemory<byte> content,
+        List<AnimationFrame> frames,
+        ImgCs.ImageInfo canvas,
+        CsImageFormat format,
         ImageProcessingOptions options,
         CancellationToken cancellationToken)
     {
-        var frames = new List<AnimationFrame>();
-        if (!ImageCodec.TryEnumerateFrames(content.Span, frames, out var canvas, out _))
-        {
-            return null;
-        }
-
         if (frames.Count <= 1)
         {
             return null;
@@ -456,21 +454,54 @@ public sealed class ImageProcessor : IImageProcessor
                     targetHeight);
             }
 
-            var capacity = ImageCodec.GetMaxEncodedSizeGifFrames(targetWidth, targetHeight, frames.Count);
-            var output = new byte[capacity];
-            // 循环次数从源 GIF 的 NETSCAPE2.0 扩展读取（imgcs 帧枚举不暴露该字段）；
-            // 缺失时按 GIF 缺省 0（无限循环），与旧 ImageSharp 保留语义对齐
-            var encodeOptions = new GifAnimationEncodeOptions { LoopCount = ReadGifLoopCount(content.Span) };
-            if (!ImageCodec.TryEncodeGifFrames(
-                    encodedFrames,
-                    targetWidth,
-                    targetHeight,
-                    encodeOptions,
-                    output,
-                    out var written,
-                    out var encodeError))
+            var loopCount = ImageCodec.TryReadAnimationInfo(content.Span, out var animationInfo, out _)
+                ? animationInfo.LoopCount
+                : 0;
+            var quality = Math.Clamp(options.Quality, 1, 100);
+
+            byte[] output;
+            int written;
+            EncodeError encodeError;
+            switch (format)
             {
-                throw new InvalidOperationException($"动画 GIF 编码失败: {encodeError}");
+                case CsImageFormat.Gif:
+                    output = new byte[ImageCodec.GetMaxEncodedSizeGifFrames(targetWidth, targetHeight, frames.Count)];
+                    if (!ImageCodec.TryEncodeGifFrames(
+                            encodedFrames, targetWidth, targetHeight,
+                            new GifAnimationEncodeOptions { LoopCount = loopCount },
+                            output, out written, out encodeError))
+                    {
+                        throw new InvalidOperationException($"动画 GIF 编码失败: {encodeError}");
+                    }
+
+                    break;
+
+                case CsImageFormat.Png:
+                    output = new byte[ImageCodec.GetMaxEncodedSizePngFrames(targetWidth, targetHeight, frames.Count)];
+                    if (!ImageCodec.TryEncodePngFrames(
+                            encodedFrames, targetWidth, targetHeight,
+                            new ApngEncodeOptions { LoopCount = loopCount },
+                            output, out written, out encodeError))
+                    {
+                        throw new InvalidOperationException($"动画 APNG 编码失败: {encodeError}");
+                    }
+
+                    break;
+
+                case CsImageFormat.Webp:
+                    output = new byte[ImageCodec.GetMaxEncodedSizeWebpFrames(targetWidth, targetHeight, frames.Count)];
+                    if (!ImageCodec.TryEncodeWebpFrames(
+                            encodedFrames, targetWidth, targetHeight,
+                            new WebpAnimationEncodeOptions { LoopCount = loopCount, Quality = quality },
+                            output, out written, out encodeError))
+                    {
+                        throw new InvalidOperationException($"动画 WebP 编码失败: {encodeError}");
+                    }
+
+                    break;
+
+                default:
+                    return null;
             }
 
             return output.AsSpan(0, written).ToArray();
@@ -482,28 +513,6 @@ public sealed class ImageProcessor : IImageProcessor
                 ArrayPool<byte>.Shared.Return(buffer);
             }
         }
-    }
-
-    /// <summary>
-    /// 读源 GIF 的 NETSCAPE2.0 扩展循环次数（0 表示无限循环，GIF 缺省）。
-    /// 结构：0x21 0xFF 0x0B + "NETSCAPE2.0" + 0x03 0x01 + 2 字节小端次数 + 0x00
-    /// </summary>
-    private static int ReadGifLoopCount(ReadOnlySpan<byte> data)
-    {
-        ReadOnlySpan<byte> marker = "NETSCAPE2.0"u8;
-        var index = data.IndexOf(marker);
-        if (index < 0)
-        {
-            return 0;
-        }
-
-        var p = index + marker.Length;
-        if (p + 4 <= data.Length && data[p] == 0x03 && data[p + 1] == 0x01)
-        {
-            return data[p + 2] | (data[p + 3] << 8);
-        }
-
-        return 0;
     }
 
     /// <summary>格式 → (媒体类型, 扩展名)；动画直通路径使用</summary>
@@ -607,9 +616,9 @@ public sealed class ImageProcessor : IImageProcessor
     private static (byte[] Content, string MediaType, string Extension) EncodeJpeg(
         ReadOnlySpan<byte> pixels, int width, int height, int stride, int quality)
     {
-        // 固定 4:4:4：imgcs 的 4:2:0 色度路径在重编码上掉点明显（PIL 实测纯色棋盘
-        // 4:2:0 22.4dB、4:4:4 34.6dB；PNG 源 4:4:4 52.9dB）。4:4:4 下照片体积与旧
-        // ImageSharp 4:2:0 产物基本持平（740KB vs 705KB）
+        // 固定 4:4:4：imgcs 0.2.0 的 4:2:0 色度路径在重编码上仍明显弱于基线
+        // （PIL 标准解码：JPEG 源纯色 31-47dB vs 基线 50-99dB，棋盘 22.3 vs 43.2）。
+        // 4:4:4 下照片 PSNR 与基线持平（46.2 对 46.3dB），体积高约 5%（740 vs 705KB）
         var options = new JpegEncodeOptions
         {
             Quality = Math.Clamp(quality, 1, 100),

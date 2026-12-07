@@ -118,6 +118,52 @@ public sealed class FluidContentIntelligenceTests : IDisposable
         Assert.Equal(15, canvas.Height);
     }
 
+    [Fact]
+    public async Task resize_动画APNG保帧并缩放()
+    {
+        // imgcs 0.2.0 的 APNG 帧编码：2 帧 40×30 → resize 20×15 后仍为 2 帧
+        WriteAnimatedPng("img/anim.png", 40, 30, 2);
+        var o = await RenderAsync(
+            "{% assign img = 'img/anim.png' | resource %}" +
+            "{% assign out = img | resize: '20x' %}" +
+            "{{ out.width }}x{{ out.height }}");
+        Assert.Equal("20x15", o);
+
+        var generated = DrainGenerated();
+        var resized = generated.First(g => g.Name.Contains("resize_20x"));
+        Assert.Equal("image/png", resized.MediaType);
+        var frames = new List<ImgCs.AnimationFrame>();
+        Assert.True(ImgCs.ImageCodec.TryEnumerateFrames(
+            resized.BinaryContent!.Value.Span, frames, out var canvas, out var error),
+            $"产物帧枚举失败: {error}");
+        Assert.Equal(2, frames.Count);
+        Assert.Equal(20, canvas.Width);
+        Assert.Equal(15, canvas.Height);
+    }
+
+    [Fact]
+    public async Task resize_动画WebP保帧并缩放()
+    {
+        // imgcs 0.2.0 的动画 WebP 帧编码：2 帧 40×30 → resize 20×15 后仍为 2 帧
+        WriteAnimatedWebp("img/anim.webp", 40, 30, 2);
+        var o = await RenderAsync(
+            "{% assign img = 'img/anim.webp' | resource %}" +
+            "{% assign out = img | resize: '20x' %}" +
+            "{{ out.width }}x{{ out.height }}");
+        Assert.Equal("20x15", o);
+
+        var generated = DrainGenerated();
+        var resized = generated.First(g => g.Name.Contains("resize_20x"));
+        Assert.Equal("image/webp", resized.MediaType);
+        var frames = new List<ImgCs.AnimationFrame>();
+        Assert.True(ImgCs.ImageCodec.TryEnumerateFrames(
+            resized.BinaryContent!.Value.Span, frames, out var canvas, out var error),
+            $"产物帧枚举失败: {error}");
+        Assert.Equal(2, frames.Count);
+        Assert.Equal(20, canvas.Width);
+        Assert.Equal(15, canvas.Height);
+    }
+
     // ---- srcset ----
 
     [Fact]
@@ -276,6 +322,48 @@ public sealed class FluidContentIntelligenceTests : IDisposable
         Assert.True(ImgCs.ImageCodec.TryEncodeGifFrames(
             frames, width, height, ImgCs.GifAnimationEncodeOptions.Default,
             buffer, out var written, out var error), $"测试动画 GIF 编码失败: {error}");
+        File.WriteAllBytes(
+            Path.Combine(_tempDir, "assets", name.Replace('/', Path.DirectorySeparatorChar)),
+            buffer.AsSpan(0, written).ToArray());
+    }
+
+    private void WriteAnimatedPng(string name, int width, int height, int frameCount)
+    {
+        var frames = new ImgCs.AnimationFrame[frameCount];
+        for (var i = 0; i < frameCount; i++)
+        {
+            var red = i % 2 == 0;
+            frames[i] = new ImgCs.AnimationFrame(
+                TestImageFactory.SolidRgba(width, height, (byte)(red ? 255 : 0), 0, (byte)(red ? 0 : 255)),
+                100, 0, 0, width, height);
+        }
+
+        var capacity = ImgCs.ImageCodec.GetMaxEncodedSizePngFrames(width, height, frameCount);
+        var buffer = new byte[capacity];
+        Assert.True(ImgCs.ImageCodec.TryEncodePngFrames(
+            frames, width, height, ImgCs.ApngEncodeOptions.Default,
+            buffer, out var written, out var error), $"测试动画 PNG 编码失败: {error}");
+        File.WriteAllBytes(
+            Path.Combine(_tempDir, "assets", name.Replace('/', Path.DirectorySeparatorChar)),
+            buffer.AsSpan(0, written).ToArray());
+    }
+
+    private void WriteAnimatedWebp(string name, int width, int height, int frameCount)
+    {
+        var frames = new ImgCs.AnimationFrame[frameCount];
+        for (var i = 0; i < frameCount; i++)
+        {
+            var red = i % 2 == 0;
+            frames[i] = new ImgCs.AnimationFrame(
+                TestImageFactory.SolidRgba(width, height, (byte)(red ? 255 : 0), 0, (byte)(red ? 0 : 255)),
+                100, 0, 0, width, height);
+        }
+
+        var capacity = ImgCs.ImageCodec.GetMaxEncodedSizeWebpFrames(width, height, frameCount);
+        var buffer = new byte[capacity];
+        Assert.True(ImgCs.ImageCodec.TryEncodeWebpFrames(
+            frames, width, height, new ImgCs.WebpAnimationEncodeOptions { Quality = 85 },
+            buffer, out var written, out var error), $"测试动画 WebP 编码失败: {error}");
         File.WriteAllBytes(
             Path.Combine(_tempDir, "assets", name.Replace('/', Path.DirectorySeparatorChar)),
             buffer.AsSpan(0, written).ToArray());
