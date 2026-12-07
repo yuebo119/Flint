@@ -566,4 +566,176 @@ public class ImageProcessorTests
     }
 
     #endregion
+
+    #region 换库回归锁定（2026-12-07）
+
+    [Fact]
+    public async Task ProcessAsync_EXIF方向应该转正()
+    {
+        // 源 20x10 + EXIF Orientation=6（顺时针 90°）：旧实现保留 EXIF 由浏览器旋转，
+        // 新实现解码时转正（编码不回写 EXIF），产物尺寸应为转正后的 10x20
+        var asset = new AssetFile
+        {
+            SourcePath = "exif6.jpg",
+            MediaType = "image/jpeg",
+            Content = TestImageFactory.ExifOrientation6Jpeg,
+            ModifiedTime = DateTimeOffset.UtcNow
+        };
+
+        var result = await _processor.ProcessAsync(asset, ImageProcessingOptions.Default);
+
+        var (width, height) = TestImageFactory.Dimensions(result.Content);
+        Assert.Equal(10, width);
+        Assert.Equal(20, height);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_CMYK颜色空间的JPEG应该给出可操作错误()
+    {
+        // 旧 ImageSharp 可解 CMYK；imgcs 明确不支持，错误信息必须指向可操作的转换动作
+        var asset = new AssetFile
+        {
+            SourcePath = "cmyk.jpg",
+            MediaType = "image/jpeg",
+            Content = TestImageFactory.CmykJpeg,
+            ModifiedTime = DateTimeOffset.UtcNow
+        };
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            async () => await _processor.ProcessAsync(asset, ImageProcessingOptions.Default).ConfigureAwait(false));
+        Assert.Contains("CMYK", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_多帧GIF无变换应该直通并保留帧与循环()
+    {
+        var gif = CreateLoopingGif(frameCount: 3, loopCount: 2);
+        var asset = new AssetFile
+        {
+            SourcePath = "anim.gif",
+            MediaType = "image/gif",
+            Content = gif,
+            ModifiedTime = DateTimeOffset.UtcNow
+        };
+
+        var result = await _processor.ProcessAsync(asset, ImageProcessingOptions.Default);
+
+        Assert.Equal(gif, result.Content.ToArray());
+        var frames = new List<ImgCs.AnimationFrame>();
+        Assert.True(ImgCs.ImageCodec.TryEnumerateFrames(result.Content.Span, frames, out _, out _));
+        Assert.Equal(3, frames.Count);
+        Assert.Equal(2, TestImageFactory.ReadGifLoopCount(result.Content.Span));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_多帧GIF有变换应该保留帧与循环()
+    {
+        var gif = CreateLoopingGif(frameCount: 3, loopCount: 2);
+        var asset = new AssetFile
+        {
+            SourcePath = "anim.gif",
+            MediaType = "image/gif",
+            Content = gif,
+            ModifiedTime = DateTimeOffset.UtcNow
+        };
+
+        var result = await _processor.ProcessAsync(asset, new ImageProcessingOptions { Width = 10 });
+
+        var frames = new List<ImgCs.AnimationFrame>();
+        Assert.True(ImgCs.ImageCodec.TryEnumerateFrames(result.Content.Span, frames, out var canvas, out _));
+        Assert.Equal(3, frames.Count);
+        Assert.Equal(10, canvas.Width);
+        Assert.Equal(5, canvas.Height);
+        Assert.Equal(2, TestImageFactory.ReadGifLoopCount(result.Content.Span));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_APNG无变换应该直通并保留帧()
+    {
+        // imgcs 没有 APNG 编码器：无变换时直通原字节，避免动画退化为首帧
+        var asset = new AssetFile
+        {
+            SourcePath = "anim.png",
+            MediaType = "image/png",
+            Content = TestImageFactory.AnimatedPng,
+            ModifiedTime = DateTimeOffset.UtcNow
+        };
+
+        var result = await _processor.ProcessAsync(asset, ImageProcessingOptions.Default);
+
+        Assert.Equal(TestImageFactory.AnimatedPng, result.Content.ToArray());
+        var frames = new List<ImgCs.AnimationFrame>();
+        Assert.True(ImgCs.ImageCodec.TryEnumerateFrames(result.Content.Span, frames, out _, out _));
+        Assert.Equal(2, frames.Count);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_动画WebP无变换应该直通并保留帧()
+    {
+        // 动画 WebP（ANMF）连 TryReadInfo 都不支持，直通是保留动画的唯一无损路径
+        var asset = new AssetFile
+        {
+            SourcePath = "anim.webp",
+            MediaType = "image/webp",
+            Content = TestImageFactory.AnimatedWebp,
+            ModifiedTime = DateTimeOffset.UtcNow
+        };
+
+        var result = await _processor.ProcessAsync(asset, ImageProcessingOptions.Default);
+
+        Assert.Equal(TestImageFactory.AnimatedWebp, result.Content.ToArray());
+        var frames = new List<ImgCs.AnimationFrame>();
+        Assert.True(ImgCs.ImageCodec.TryEnumerateFrames(result.Content.Span, frames, out _, out _));
+        Assert.Equal(2, frames.Count);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_Pad模式应该产生透明边()
+    {
+        // 100x60 源 Pad 到 100x100：上下各 20 行透明（旧实现因保留 RGB24 像素格式丢 alpha）
+        var asset = new AssetFile
+        {
+            SourcePath = "quads.png",
+            MediaType = "image/png",
+            Content = TestImageFactory.Quadrants100x60Png,
+            ModifiedTime = DateTimeOffset.UtcNow
+        };
+
+        var result = await _processor.ProcessAsync(asset, new ImageProcessingOptions
+        {
+            Width = 100,
+            Height = 100,
+            ResizeMode = CoreResizeMode.Pad
+        });
+
+        var pixels = TestImageFactory.Decode(result.Content, out var width, out var height);
+        Assert.Equal(100, width);
+        Assert.Equal(100, height);
+        Assert.Equal(0, pixels[3]);
+        var center = ((50 * 100) + 50) * 4;
+        Assert.Equal(255, pixels[center]);
+        Assert.Equal(255, pixels[center + 1]);
+        Assert.Equal(0, pixels[center + 2]);
+    }
+
+    private static byte[] CreateLoopingGif(int frameCount, int loopCount)
+    {
+        var frames = new ImgCs.AnimationFrame[frameCount];
+        for (var i = 0; i < frameCount; i++)
+        {
+            var color = (byte)(i * 80);
+            frames[i] = new ImgCs.AnimationFrame(
+                TestImageFactory.SolidRgba(20, 10, color, 0, (byte)(255 - color)),
+                50, 0, 0, 20, 10);
+        }
+
+        var capacity = ImgCs.ImageCodec.GetMaxEncodedSizeGifFrames(20, 10, frameCount);
+        var buffer = new byte[capacity];
+        Assert.True(ImgCs.ImageCodec.TryEncodeGifFrames(
+            frames, 20, 10, new ImgCs.GifAnimationEncodeOptions { LoopCount = loopCount },
+            buffer, out var written, out var error), $"测试 GIF 编码失败: {error}");
+        return buffer.AsSpan(0, written).ToArray();
+    }
+
+    #endregion
 }

@@ -143,4 +143,43 @@ internal static class TestImageFactory
         var i = ((y * width) + x) * 4;
         return (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]);
     }
+
+    /// <summary>EXIF Orientation=6（顺时针 90°）的 20x10 JPEG，左半红右半蓝（PIL 生成）</summary>
+    public static byte[] ExifOrientation6Jpeg => Convert.FromBase64String(
+        "/9j/4AAQSkZJRgABAQAAAQABAAD/4QAiRXhpZgAATU0AKgAAAAgAAQESAAMAAAABAAYAAAAAAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAKABQDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD50ryHx5/yNd9/2z/9FrXr1eQ+PP8Aka77/tn/AOi1r7f6OP8AyVmJ/wCwaf8A6don9f8Aj5/yTGH/AOv8f/TdUwKKKK/0cP4IP//Z");
+
+    /// <summary>CMYK JPEG（16x16，PIL 生成）。imgcs 明确不支持该色彩空间</summary>
+    public static byte[] CmykJpeg => Convert.FromBase64String(
+        "/9j/7gAOQWRvYmUAZAAAAAAA/9sAQwADAgIDAgIDAwMDBAMDBAUIBQUEBAUKBwcGCAwKDAwLCgsLDQ4SEA0OEQ4LCxAWEBETFBUVFQwPFxgWFBgSFBUU/8AAFAgAEAAQBEMRAE0RAFkRAEsRAP/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/aAA4EQwBNAFkASwAAPwD9U6ZTK/VOiiiiiiiiiiiiv//Z");
+
+    /// <summary>2 帧 APNG（20x10，PIL 生成）</summary>
+    public static byte[] AnimatedPng => Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAAUAAAACgAAAAAAAAAAAAEACgAAqUMgngAAAB1JREFUeJxj/M+ADzAy4JNnYqAAMI1qJg0M0QADALoTAhN5BXf2AAAAGmZjVEwAAAABAAAAFAAAAAoAAAAAAAAAAAABAAoAADIwykoAAAAdZmRBVAAAAAJ4nGNk+M9ANmAiXyvDqGZSwRANbQB39AETzZFiFAAAAABJRU5ErkJggg==");
+
+    /// <summary>2 帧动画 WebP（20x10，PIL 生成）</summary>
+    public static byte[] AnimatedWebp => Convert.FromBase64String(
+        "UklGRg4BAABXRUJQVlA4WAoAAAACAAAAEwAACQAAQU5JTQYAAAAAAAAAAABBTk1GgAAAAAAAAAAAABMAAAkAAGQAAAJWUDggaAAAAPAEAJ0BKhQACgA+MRSIQqIhIRgEACADBKALsvAYQD8AK0A/gGUAfoABo+N/6N9xDAD++urvkXlbX84QP/69H/+j9HjwlV//sZv/o/R48JVf//hZm8PBGrZH/+FmQ1d8J7w1fJmQAAAAQU5NRloAAAAAAAAAAAATAAAJAABkAAAAVlA4IEIAAACUAwCdASoUAAoAPjEUiEKDAIAAAGCUAOwB+AH6AAHGnA6N9xDAAP7Cw2///omdB0mP/omv//7hgATG7f/cJ8AAAAA=");
+
+    /// <summary>100x60 四象限 PNG：左上红、右上绿、左下蓝、右下黄（PIL 生成）</summary>
+    public static byte[] Quadrants100x60Png => Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAGQAAAA8CAIAAAAfXYiZAAAApUlEQVR4nO3awQ3EMAwEMSn99+xrIfOKDyArWAz01J650V456/l6wD8RKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQK9iZGx9Wztm5j8sKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxJr3fk3kBXR91sETAAAAAElFTkSuQmCC");
+
+    /// <summary>读 GIF 的 NETSCAPE2.0 循环次数（0 = 无限），与生产实现同口径</summary>
+    public static int ReadGifLoopCount(ReadOnlySpan<byte> data)
+    {
+        ReadOnlySpan<byte> marker = "NETSCAPE2.0"u8;
+        var index = data.IndexOf(marker);
+        if (index < 0)
+        {
+            return 0;
+        }
+
+        var p = index + marker.Length;
+        if (p + 4 <= data.Length && data[p] == 0x03 && data[p + 1] == 0x01)
+        {
+            return data[p + 2] | (data[p + 3] << 8);
+        }
+
+        return 0;
+    }
 }

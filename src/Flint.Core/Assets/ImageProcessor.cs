@@ -51,28 +51,57 @@ public sealed class ImageProcessor : IImageProcessor
         cancellationToken.ThrowIfCancellationRequested();
 
         var sourceFormat = DetectWhitelistedFormat(image.Content.Span, image.SourcePath);
+        var outputFormat = ResolveOutputFormat(options.OutputFormat, image.Extension);
+        var noResize = options.Width is null && options.Height is null;
 
-        // GIF 输出保留动画：imgcs 的静态解码入口只解首帧，动画须逐帧枚举后
-        // resize 再整体编码。仅当输出目标仍是 GIF 时才走此路径（转 PNG/JPEG
-        // 时首帧即合理结果）。
         byte[]? content = null;
-        string mediaType;
-        string extension;
+        string mediaType = "";
+        string extension = "";
+        AnimationFrame? firstFrame = null;
+        var canvasWidth = 0;
+        var canvasHeight = 0;
 
-        if (sourceFormat == CsImageFormat.Gif && ResolveOutputFormat(options.OutputFormat, image.Extension) == CsImageFormat.Gif)
+        // 动画容器（GIF / APNG / 动画 WebP）：
+        // - 原格式且无尺寸变换：直通原字节，保留动画。imgcs 没有 APNG 与动画 WebP
+        //   编码器；动画 WebP 连 TryReadInfo 都不支持（ANMF 容器），直通同时绕开该限制
+        // - GIF 且有变换：逐帧重建（imgcs 有 GIF 动画编码器，保留帧延迟与循环次数）
+        // - APNG / 动画 WebP 且有变换或转格式：取首帧继续静态处理
+        if (sourceFormat is CsImageFormat.Gif or CsImageFormat.Png or CsImageFormat.Webp)
         {
-            content = TryEncodeAnimatedGif(image.Content, options, cancellationToken);
+            var frames = new List<AnimationFrame>();
+            if (ImageCodec.TryEnumerateFrames(image.Content.Span, frames, out var canvas, out _)
+                && frames.Count > 1)
+            {
+                canvasWidth = canvas.Width;
+                canvasHeight = canvas.Height;
+
+                if (noResize && outputFormat == sourceFormat)
+                {
+                    content = image.Content.ToArray();
+                    (mediaType, extension) = FormatMedia(sourceFormat);
+                }
+                else if (sourceFormat == CsImageFormat.Gif && outputFormat == CsImageFormat.Gif)
+                {
+                    content = TryEncodeAnimatedGif(image.Content, options, cancellationToken);
+                    if (content is not null)
+                    {
+                        mediaType = "image/gif";
+                        extension = ".gif";
+                    }
+                }
+
+                if (content is null)
+                {
+                    firstFrame = frames[0];
+                }
+            }
         }
 
         if (content is null)
         {
             (content, mediaType, extension) = ProcessStatic(
-                image.Content, sourceFormat, options, image.Extension, cancellationToken);
-        }
-        else
-        {
-            mediaType = "image/gif";
-            extension = ".gif";
+                image.Content, sourceFormat, options, image.Extension, cancellationToken,
+                firstFrame, canvasWidth, canvasHeight);
         }
 
         stopwatch.Stop();
@@ -115,10 +144,12 @@ public sealed class ImageProcessor : IImageProcessor
         // 使用默认宽度（如果未指定）
         var targetWidths = widths.Length > 0 ? widths : DefaultResponsiveWidths;
 
-        // 只读头信息获取原始宽度（不解码整图）
-        if (!ImageCodec.TryReadInfo(image.Content.Span, out var info, out var infoError))
+        // 只读头信息获取原始宽度（不解码整图）。ApplyOrientation 与后续解码一致：
+        // EXIF 方向 5..8 时宽高互换，响应式宽度按显示坐标系计算
+        var decodeOptions = new DecodeOptions { ApplyOrientation = true };
+        if (!ImageCodec.TryReadInfo(image.Content.Span, out var info, out var infoError, decodeOptions))
         {
-            throw new InvalidOperationException($"无法识别图像格式: {image.SourcePath} ({infoError})");
+            throw CreateDecodeError(infoError, DetectWhitelistedFormat(image.Content.Span, image.SourcePath));
         }
 
         var originalWidth = info.Width;
@@ -231,34 +262,59 @@ public sealed class ImageProcessor : IImageProcessor
         CsImageFormat sourceFormat,
         ImageProcessingOptions options,
         string originalExtension,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        AnimationFrame? firstFrame = null,
+        int canvasWidth = 0,
+        int canvasHeight = 0)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         var span = content.Span;
-        if (!ImageCodec.TryReadInfo(span, out var info, out var infoError))
-        {
-            throw new InvalidOperationException($"无法读取图像头信息: {infoError}");
-        }
+        // EXIF 方向：旧实现是「像素保持原向 + 产物保留 EXIF」，浏览器按 EXIF 旋转显示；
+        // imgcs 编码不回写 EXIF，改为解码时按 EXIF 转正，保证无 EXIF 时显示方向仍正确
+        var decodeOptions = new DecodeOptions { ApplyOrientation = true };
 
-        var sourceWidth = info.Width;
-        var sourceHeight = info.Height;
-        var sourceBytes = checked((long)sourceWidth * sourceHeight * 4);
-        if (sourceBytes > int.MaxValue)
-        {
-            throw new InvalidOperationException($"图像尺寸过大: {sourceWidth}x{sourceHeight}");
-        }
-
-        var sourceBuffer = ArrayPool<byte>.Shared.Rent((int)sourceBytes);
+        int sourceWidth;
+        int sourceHeight;
+        byte[]? sourceBuffer = null;
         byte[]? targetBuffer = null;
         try
         {
-            var sourcePixels = sourceBuffer.AsSpan(0, (int)sourceBytes);
-            var decodeOptions = DecodeOptions.Default;
-            if (!ImageCodec.TryDecodeInto(span, sourcePixels, sourceWidth * 4, out _, out var decodeError, decodeOptions))
+            ReadOnlyMemory<byte> sourcePixelsMemory;
+            if (firstFrame is { } frame)
             {
-                throw new InvalidOperationException($"图像解码失败: {decodeError}");
+                // 动画格式的有变换路径：首帧像素已是合成后的 RGBA8 整画布
+                sourceWidth = canvasWidth;
+                sourceHeight = canvasHeight;
+                sourcePixelsMemory = frame.Pixels;
             }
+            else
+            {
+                if (!ImageCodec.TryReadInfo(span, out var info, out var infoError, decodeOptions))
+                {
+                    throw CreateDecodeError(infoError, sourceFormat);
+                }
+
+                sourceWidth = info.Width;
+                sourceHeight = info.Height;
+                var sourceBytes = checked((long)sourceWidth * sourceHeight * 4);
+                if (sourceBytes > int.MaxValue)
+                {
+                    throw new InvalidOperationException($"图像尺寸过大: {sourceWidth}x{sourceHeight}");
+                }
+
+                sourceBuffer = ArrayPool<byte>.Shared.Rent((int)sourceBytes);
+                if (!ImageCodec.TryDecodeInto(
+                        span, sourceBuffer.AsSpan(0, (int)sourceBytes), sourceWidth * 4,
+                        out _, out var decodeError, decodeOptions))
+                {
+                    throw CreateDecodeError(decodeError, sourceFormat);
+                }
+
+                sourcePixelsMemory = sourceBuffer.AsMemory(0, (int)sourceBytes);
+            }
+
+            var sourcePixels = sourcePixelsMemory.Span;
 
             // 目标尺寸：两维都给时不按比例（Stretch 拉伸），单维按比例
             var (targetWidth, targetHeight) = CalculateTargetSize(
@@ -310,7 +366,8 @@ public sealed class ImageProcessor : IImageProcessor
             }
 
             var encoded = EncodeStatic(
-                outputPixels, outputWidth, outputHeight, options.OutputFormat, options.Quality, originalExtension);
+                outputPixels, outputWidth, outputHeight, options.OutputFormat, options.Quality,
+                originalExtension);
             return encoded;
         }
         finally
@@ -320,7 +377,10 @@ public sealed class ImageProcessor : IImageProcessor
                 ArrayPool<byte>.Shared.Return(targetBuffer);
             }
 
-            ArrayPool<byte>.Shared.Return(sourceBuffer);
+            if (sourceBuffer is not null)
+            {
+                ArrayPool<byte>.Shared.Return(sourceBuffer);
+            }
         }
     }
 
@@ -398,11 +458,14 @@ public sealed class ImageProcessor : IImageProcessor
 
             var capacity = ImageCodec.GetMaxEncodedSizeGifFrames(targetWidth, targetHeight, frames.Count);
             var output = new byte[capacity];
+            // 循环次数从源 GIF 的 NETSCAPE2.0 扩展读取（imgcs 帧枚举不暴露该字段）；
+            // 缺失时按 GIF 缺省 0（无限循环），与旧 ImageSharp 保留语义对齐
+            var encodeOptions = new GifAnimationEncodeOptions { LoopCount = ReadGifLoopCount(content.Span) };
             if (!ImageCodec.TryEncodeGifFrames(
                     encodedFrames,
                     targetWidth,
                     targetHeight,
-                    GifAnimationEncodeOptions.Default,
+                    encodeOptions,
                     output,
                     out var written,
                     out var encodeError))
@@ -420,6 +483,49 @@ public sealed class ImageProcessor : IImageProcessor
             }
         }
     }
+
+    /// <summary>
+    /// 读源 GIF 的 NETSCAPE2.0 扩展循环次数（0 表示无限循环，GIF 缺省）。
+    /// 结构：0x21 0xFF 0x0B + "NETSCAPE2.0" + 0x03 0x01 + 2 字节小端次数 + 0x00
+    /// </summary>
+    private static int ReadGifLoopCount(ReadOnlySpan<byte> data)
+    {
+        ReadOnlySpan<byte> marker = "NETSCAPE2.0"u8;
+        var index = data.IndexOf(marker);
+        if (index < 0)
+        {
+            return 0;
+        }
+
+        var p = index + marker.Length;
+        if (p + 4 <= data.Length && data[p] == 0x03 && data[p + 1] == 0x01)
+        {
+            return data[p + 2] | (data[p + 3] << 8);
+        }
+
+        return 0;
+    }
+
+    /// <summary>格式 → (媒体类型, 扩展名)；动画直通路径使用</summary>
+    private static (string MediaType, string Extension) FormatMedia(CsImageFormat format) => format switch
+    {
+        CsImageFormat.Png => ("image/png", ".png"),
+        CsImageFormat.Gif => ("image/gif", ".gif"),
+        CsImageFormat.Webp => ("image/webp", ".webp"),
+        CsImageFormat.Jpeg => ("image/jpeg", ".jpg"),
+        CsImageFormat.Bmp => ("image/bmp", ".bmp"),
+        _ => ("application/octet-stream", "")
+    };
+
+    /// <summary>
+    /// 解码错误映射。JPEG 的能力边界（CMYK/YCCK、算术编码、12 位）给出可操作提示：
+    /// 旧 ImageSharp 能解 CMYK，imgcs 明确不支持，站点侧需要用户先转 sRGB
+    /// </summary>
+    private static InvalidOperationException CreateDecodeError(DecodeError error, CsImageFormat format) =>
+        error == DecodeError.UnsupportedFeature && format == CsImageFormat.Jpeg
+            ? new InvalidOperationException(
+                "JPEG 变体不受支持（CMYK/YCCK、算术编码、12 位等）：请先转换为基线或渐进式 sRGB JPEG")
+            : new InvalidOperationException($"图像读取或解码失败: {error}");
 
     /// <summary>
     /// 缩放模式映射：Fit/Pad 都映射到 imgcs 的 Fit（等比装入目标框并居中，
@@ -501,7 +607,14 @@ public sealed class ImageProcessor : IImageProcessor
     private static (byte[] Content, string MediaType, string Extension) EncodeJpeg(
         ReadOnlySpan<byte> pixels, int width, int height, int stride, int quality)
     {
-        var options = new JpegEncodeOptions { Quality = Math.Clamp(quality, 1, 100) };
+        // 固定 4:4:4：imgcs 的 4:2:0 色度路径在重编码上掉点明显（PIL 实测纯色棋盘
+        // 4:2:0 22.4dB、4:4:4 34.6dB；PNG 源 4:4:4 52.9dB）。4:4:4 下照片体积与旧
+        // ImageSharp 4:2:0 产物基本持平（740KB vs 705KB）
+        var options = new JpegEncodeOptions
+        {
+            Quality = Math.Clamp(quality, 1, 100),
+            Sampling = JpegSampling.Ycbcr444,
+        };
         var capacity = ImageCodec.GetMaxEncodedSize(width, height, CsImageFormat.Jpeg);
         var buffer = ArrayPool<byte>.Shared.Rent(capacity);
         try

@@ -246,10 +246,17 @@ public static class TemplateAssetTransforms
         }
 
         // TryReadInfo 只解析头信息；非白名单/不可识别内容返回 false（与旧实现
-        // UnknownImageFormatException 的降级空值一致）
+        // UnknownImageFormatException 的降级空值一致）。动画 WebP 的 ANMF 容器
+        // 不支持 TryReadInfo，用帧枚举取画布尺寸兜底
         if (ImageCodec.TryReadInfo(bytes.Span, out var info, out _))
         {
             return (info.Width, info.Height);
+        }
+
+        var frames = new List<AnimationFrame>();
+        if (ImageCodec.TryEnumerateFrames(bytes.Span, frames, out var canvas, out _) && frames.Count > 0)
+        {
+            return (canvas.Width, canvas.Height);
         }
 
         return null;
@@ -499,8 +506,27 @@ public static class TemplateAssetTransforms
                 $"不支持的图像格式（仅允许 png/jpeg/gif/webp/bmp）：{format}");
         }
 
-        if (!ImageCodec.TryReadInfo(span, out var info, out var infoError))
+        // EXIF 方向：解码时转正（编码不回写 EXIF，与 ImageProcessor 同口径）
+        var decodeOptions = new DecodeOptions { ApplyOrientation = true };
+        if (!ImageCodec.TryReadInfo(span, out var info, out var infoError, decodeOptions))
         {
+            // 动画 WebP（ANMF 容器）不支持 TryReadInfo：取首帧作为静态源
+            var animatedFrames = new List<AnimationFrame>();
+            if (ImageCodec.TryEnumerateFrames(span, animatedFrames, out var animatedCanvas, out _)
+                && animatedFrames.Count > 0)
+            {
+                width = animatedCanvas.Width;
+                height = animatedCanvas.Height;
+                var firstPixels = animatedFrames[0].Pixels.ToArray();
+                var expected = checked((long)width * height * 4);
+                if (firstPixels.LongLength != expected)
+                {
+                    throw new InvalidOperationException($"动画首帧尺寸不匹配: {firstPixels.LongLength} != {expected}");
+                }
+
+                return firstPixels;
+            }
+
             throw new InvalidOperationException($"无法读取图像头信息: {infoError}");
         }
 
@@ -513,7 +539,7 @@ public static class TemplateAssetTransforms
         }
 
         var pixels = new byte[(int)length];
-        if (!ImageCodec.TryDecodeInto(span, pixels, width * 4, out _, out var decodeError))
+        if (!ImageCodec.TryDecodeInto(span, pixels, width * 4, out _, out var decodeError, decodeOptions))
         {
             throw new InvalidOperationException($"图像解码失败: {decodeError}");
         }
@@ -576,7 +602,8 @@ public static class TemplateAssetTransforms
     private static (byte[] Bytes, string MediaType, string Ext) EncodeImage(
         byte[] rgba, int width, int height, string? format, ReadOnlySpan<byte> source)
     {
-        var effective = format ?? (ImageCodec.DetectFormat(source) switch
+        var sourceFormat = ImageCodec.DetectFormat(source);
+        var effective = format ?? (sourceFormat switch
         {
             ImgCs.ImageFormat.Png => "png",
             ImgCs.ImageFormat.Gif => "gif",
@@ -599,7 +626,7 @@ public static class TemplateAssetTransforms
         var capacity = ImageCodec.GetMaxEncodedSize(width, height, ImgCs.ImageFormat.Jpeg);
         var buffer = new byte[capacity];
         if (!ImageCodec.TryEncodeJpeg(rgba, width, height, stride,
-                new JpegEncodeOptions { Quality = Math.Clamp(quality, 1, 100) },
+                new JpegEncodeOptions { Quality = Math.Clamp(quality, 1, 100), Sampling = JpegSampling.Ycbcr444 },
                 buffer, out var written, out var error))
         {
             throw new InvalidOperationException($"JPEG 编码失败: {error}");
