@@ -10,11 +10,12 @@
     <!-- 模板引擎：双引擎 auto 路由（.liquid→Fluid、Hugo .html→Scriban）；
          新站点为 Fluid 原生（Liquid 内置兜底），Scriban 长期做 Hugo 兼容 -->
     <PackageVersion Include="Scriban" Version="7.6.1" />
-    <PackageVersion Include="Fluid.Core" Version="3.0.0" />
+    <!-- 3.0.1（2026-11-30）主要变化：解析器 Parlot 2.3.1 → 2.5.1（传递依赖） -->
+    <PackageVersion Include="Fluid.Core" Version="3.0.1" />
     <!-- Fluid 3.0 的模型访问器 source generator：把模板成员读取编译成直接属性访问，
          消除反射（NativeAOT 下不再依赖 DynamicDependency 保活），渲染热路径更快。
          编译期依赖，不随产物发布 -->
-    <PackageVersion Include="Fluid.SourceGenerator" Version="3.0.0" />
+    <PackageVersion Include="Fluid.SourceGenerator" Version="3.0.1" />
     <!-- Markdown 解析 -->
     <PackageVersion Include="Markdig" Version="1.6.0" />
     <!-- 图像处理：ImgCs 0.3.0（MIT，纯托管，NativeAOT 兼容，零第三方运行时依赖）。
@@ -31,13 +32,13 @@
          PerformanceCounter 走 .NET 11 GA 正式线（与 TFM 对齐） -->
     <PackageVersion Include="System.Diagnostics.PerformanceCounter" Version="11.0.0" />
     <PackageVersion Include="Tommy" Version="3.1.2" />
-    <PackageVersion Include="VYaml" Version="1.6.1" />
+    <PackageVersion Include="VYaml" Version="1.6.2" />
     <!-- Sass/SCSS：统一外部原生 Dart Sass CLI，不再引用 DartSass.Native -->
     <!-- HTML/CSS/JS 压缩：CSS 走外部 Lightning CSS，移除 NUglify -->
     <!-- 测试框架 -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
-    <PackageVersion Include="xunit.v3" Version="4.0.3" />
-    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
     <PackageVersion Include="FsCheck" Version="3.6.0" />
     <PackageVersion Include="FsCheck.Xunit.v3" Version="3.6.0" />
     <PackageVersion Include="coverlet.collector" Version="10.1.1" />

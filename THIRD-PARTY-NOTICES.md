@@ -9,20 +9,21 @@ Flint 本体以 MIT 许可发布（见 `LICENSE`）。本文档对应 0.4.0 线�
 | --- | --- | --- | --- |
 | System.CommandLine | 3.0.0 | MIT | CLI 解析 |
 | Scriban | 7.6.1 | BSD-2-Clause | Hugo 兼容模板引擎 |
-| Fluid.Core | 3.0.0 | MIT | Liquid 主力模板引擎 |
+| Fluid.Core | 3.0.1 | MIT | Liquid 主力模板引擎 |
 | Markdig | 1.6.0 | BSD-2-Clause | Markdown 解析 |
 | ImgCs | 0.3.0 | MIT | 图片编解码（格式识别/解码/编码/元数据） |
+| ImgCs.Abstractions | 0.3.0 | MIT | 图片处理的公共抽象层 |
 | ImgCs.Imaging | 0.3.0 | MIT | 图片重采样、几何变换与滤镜 |
 | Tommy | 3.1.2 | MIT | TOML 解析 |
-| VYaml | 1.6.1 | MIT | YAML 解析 |
+| VYaml | 1.6.2 | MIT | YAML 解析 |
 | System.Diagnostics.PerformanceCounter | 11.0.0 | MIT | DevTools 性能采样（仅开发工具） |
 
 ## 传递依赖
 
 | 组件 | 版本 | 许可 | 来源 |
 | --- | --- | --- | --- |
-| Parlot | 2.3.1 | BSD-3-Clause | Fluid 的解析器 |
-| VYaml.Annotations | 1.6.1 | MIT | VYaml |
+| Parlot | 2.5.1 | BSD-3-Clause | Fluid 的解析器 |
+| VYaml.Annotations | 1.6.2 | MIT | VYaml |
 
 ## 图像库迁移记录（2026-12-07）
 

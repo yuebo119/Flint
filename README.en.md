@@ -521,13 +521,13 @@ site. Migrating Hugo themes goes through the Scriban compatibility layer
 | Technology | Role |
 |------|------|
 | **.NET 11+** | Modern baseline and later; NativeAOT compilation, single-file publish |
-| **Scriban 7.6.1 + Fluid 3.0.0** | Dual template engines: Fluid (Liquid) primary (default for new sites), Scriban as the Hugo theme compatibility layer |
-| **Markdig 1.5.0** | CommonMark + GFM parsing |
+| **Scriban 7.6.1 + Fluid 3.0.1** | Dual template engines: Fluid (Liquid) primary (default for new sites), Scriban as the Hugo theme compatibility layer |
+| **Markdig 1.6.0** | CommonMark + GFM parsing |
 | **Dart Sass CLI** | External Sass compilation (`FLINT_SASS`/PATH provides `sass`) |
 | **Lightning CSS** | CSS minification (external CLI, falls back to built-in simple minifier) |
 | **ImgCs 0.3.0** | Image processing (decode/resize/format conversion/responsive/metadata; MIT, AOT-compatible) |
-| **Tommy 3.1.2 / VYaml 1.5.0** | TOML config and YAML Front Matter parsing |
-| **System.CommandLine 3.0.0-rc.3** | CLI framework |
+| **Tommy 3.1.2 / VYaml 1.6.2** | TOML config and YAML Front Matter parsing |
+| **System.CommandLine 3.0.0** | CLI framework |
 | **Kestrel** | Dev server (hot reload) |
 | **Server GC** | Multi-core parallel collection (batch throughput) |
 | **xunit.v3 4.0.2 / FsCheck 3.6.0 / BenchmarkDotNet** | Testing and benchmarking (test-side only; not in the product) |

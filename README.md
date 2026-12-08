@@ -487,12 +487,12 @@ Dart Sass，装好 sass 或设 `FLINT_SASS` 指向可执行文件。
 | 技术                                                 | 说明                                                                      |
 | ---------------------------------------------------- | ------------------------------------------------------------------------- |
 | **.NET 11+**                                         | 现代基线，NativeAOT 原生编译，单文件发布                          |
-| **Fluid 3.0.0-beta.8 + Scriban 7.5.3**               | 双模板引擎：Fluid（Liquid）主力（新站点默认），Scriban 作 Hugo 主题兼容层 |
-| **Markdig 1.5.0**                                    | CommonMark + GFM 解析                                                     |
+| **Fluid 3.0.1 + Scriban 7.6.1**                      | 双模板引擎：Fluid（Liquid）主力（新站点默认），Scriban 作 Hugo 主题兼容层 |
+| **Markdig 1.6.0**                                    | CommonMark + GFM 解析                                                     |
 | **Dart Sass CLI**                                    | 外部 Sass 编译（`FLINT_SASS`/PATH 提供 `sass`）                           |
 | **Lightning CSS**                                    | CSS 压缩（外部 CLI，缺失回退内置简单压缩）                                |
 | **ImgCs 0.3.0**                                      | 图片处理（解码/缩放/格式转换/响应式/元数据；MIT，AOT 兼容）                 |
-| **Tommy 3.1.2 / VYaml 1.5.0**                        | TOML 配置与 YAML Front Matter 解析                                        |
+| **Tommy 3.1.2 / VYaml 1.6.2**                        | TOML 配置与 YAML Front Matter 解析                                        |
 | **System.CommandLine 3.0.0-rc.3**                    | CLI 命令行框架                                                            |
 | **Kestrel**                                          | 开发服务器（热重载）                                                      |
 | **Server GC**                                        | 多核并行回收（批处理吞吐）                                                |
