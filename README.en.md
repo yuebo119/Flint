@@ -525,7 +525,7 @@ site. Migrating Hugo themes goes through the Scriban compatibility layer
 | **Markdig 1.5.0** | CommonMark + GFM parsing |
 | **Dart Sass CLI** | External Sass compilation (`FLINT_SASS`/PATH provides `sass`) |
 | **Lightning CSS** | CSS minification (external CLI, falls back to built-in simple minifier) |
-| **ImgCs 0.2.0** | Image processing (decode/resize/format conversion/responsive; MIT, AOT-compatible) |
+| **ImgCs 0.3.0** | Image processing (decode/resize/format conversion/responsive/metadata; MIT, AOT-compatible) |
 | **Tommy 3.1.2 / VYaml 1.5.0** | TOML config and YAML Front Matter parsing |
 | **System.CommandLine 3.0.0-rc.3** | CLI framework |
 | **Kestrel** | Dev server (hot reload) |

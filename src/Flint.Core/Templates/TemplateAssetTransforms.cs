@@ -249,14 +249,11 @@ public static class TemplateAssetTransforms
         // TryReadInfo 只解析头信息；非白名单/不可识别内容返回 false（与旧实现
         // UnknownImageFormatException 的降级空值一致）。动画 WebP 的 ANMF 容器
         // 不支持 TryReadInfo，用帧枚举取画布尺寸兜底。
-        // EXIF 方向 5..8 的尺寸按显示坐标系报告：与 DecodeWhitelisted 的转正结果一致，
+        // ApplyOrientation 生效时返回显示坐标尺寸（方向 5..8 已互换），与解码结果一致，
         // srcset 才不会按源宽生成"比原图还宽"的档位。
-        if (ImageCodec.TryReadInfo(bytes.Span, out var info, out _))
+        if (ImageCodec.TryReadInfo(bytes.Span, out var info, out _, new DecodeOptions { ApplyOrientation = true }))
         {
-            var orientation = ImageMetadataSupport.ReadOrientation(bytes, ImageCodec.DetectFormat(bytes.Span));
-            return orientation is 5 or 6 or 7 or 8
-                ? (info.Height, info.Width)
-                : (info.Width, info.Height);
+            return (info.Width, info.Height);
         }
 
         var frames = new List<AnimationFrame>();
@@ -340,11 +337,10 @@ public static class TemplateAssetTransforms
         var pixels = DecodeWhitelisted(bytes, out var ow, out var oh);
         var plan = PlanGeometry(op, spec, ow, oh);
         var outPixels = ApplyPlan(pixels, ow, oh, plan);
+        // 元数据随编码写回（srcset/resize 产物同样保留 RGB ICC，与构建期管线同口径）
+        var metadata = ImageProcessor.ReadWritableMetadata(bytes);
         var (outBytes, mediaType, ext) = EncodeImage(
-            outPixels, plan.OutputWidth, plan.OutputHeight, spec.Format, bytes.Span);
-        // ICC 回写（srcset/resize 产物同样会丢 profile，见 ImageMetadataSupport 说明）
-        var icc = ImageMetadataSupport.ReadRgbIccProfile(bytes, sourceFormat);
-        outBytes = ImageMetadataSupport.InjectIccProfile(outBytes, mediaType, icc.Span);
+            outPixels, plan.OutputWidth, plan.OutputHeight, spec.Format, bytes.Span, metadata);
         return BuildResource(source, op, spec, baseUrl, outBytes, mediaType, ext,
             plan.OutputWidth, plan.OutputHeight);
     }
@@ -573,27 +569,12 @@ public static class TemplateAssetTransforms
                 $"不支持的图像格式（仅允许 png/jpeg/gif/webp/bmp）：{format}");
         }
 
-        // EXIF 方向：解码时转正（编码不回写 EXIF，与 ImageProcessor 同口径）
+        // EXIF 方向：解码时转正（编码不回写 EXIF，与 ImageProcessor 同口径）。
+        // 0.3.0 起动画 WebP（VP8X/ANMF）的 TryReadInfo 也返回画布尺寸，
+        // 不再需要枚举首帧兜底。
         var decodeOptions = new DecodeOptions { ApplyOrientation = true };
         if (!ImageCodec.TryReadInfo(span, out var info, out var infoError, decodeOptions))
         {
-            // 动画 WebP（ANMF 容器）不支持 TryReadInfo：取首帧作为静态源
-            var animatedFrames = new List<AnimationFrame>();
-            if (ImageCodec.TryEnumerateFrames(span, animatedFrames, out var animatedCanvas, out _)
-                && animatedFrames.Count > 0)
-            {
-                width = animatedCanvas.Width;
-                height = animatedCanvas.Height;
-                var firstPixels = animatedFrames[0].Pixels.ToArray();
-                var expected = checked((long)width * height * 4);
-                if (firstPixels.LongLength != expected)
-                {
-                    throw new InvalidOperationException($"动画首帧尺寸不匹配: {firstPixels.LongLength} != {expected}");
-                }
-
-                return firstPixels;
-            }
-
             throw new InvalidOperationException($"无法读取图像头信息: {infoError}");
         }
 
@@ -611,12 +592,8 @@ public static class TemplateAssetTransforms
             throw new InvalidOperationException($"图像解码失败: {decodeError}");
         }
 
-        // PNG/WebP 的 EXIF 方向不在 imgcs 的 ApplyOrientation 能力位内，补像素级转正；
-        // 转正后宽高可能互换，调用方的几何计划必须按显示尺寸计算
-        var orientation = ImageMetadataSupport.ReadOrientation(bytes, format);
-        return orientation is >= 2 and <= 8
-            ? ImageMetadataSupport.ApplyOrientation(pixels, width, height, orientation, out width, out height)
-            : pixels;
+        // 方向已在上面的 ApplyOrientation 解码选项中转正，宽高即显示坐标
+        return pixels;
     }
 
     /// <summary>Lanczos3 等比缩放到精确尺寸</summary>
@@ -670,9 +647,10 @@ public static class TemplateAssetTransforms
         return output;
     }
 
-    /// <summary>编码：格式 token 优先，缺省按源格式；质量 85 与构建期管线一致</summary>
+    /// <summary>编码：格式 token 优先，缺省按源格式；质量 85 与构建期管线一致。
+    /// RGB ICC 由编码器按容器规范写回（与 ImageProcessor 同口径）。</summary>
     private static (byte[] Bytes, string MediaType, string Ext) EncodeImage(
-        byte[] rgba, int width, int height, string? format, ReadOnlySpan<byte> source)
+        byte[] rgba, int width, int height, string? format, ReadOnlySpan<byte> source, in ImageMetadata metadata)
     {
         var sourceFormat = ImageCodec.DetectFormat(source);
         var effective = format ?? (sourceFormat switch
@@ -686,20 +664,25 @@ public static class TemplateAssetTransforms
         // 与 ImageProcessor 同口径：固定 4:4:4（imgcs 4:2:0 的色度重采样质量不足）
         return effective switch
         {
-            "png" => EncodePng(rgba, width, height, stride),
-            "webp" => EncodeWebpLossy(rgba, width, height, stride, 85),
+            "png" => EncodePng(rgba, width, height, stride, metadata),
+            "webp" => EncodeWebpLossy(rgba, width, height, stride, 85, metadata),
             "gif" => EncodeGif(rgba, width, height, stride),
-            _ => EncodeJpeg(rgba, width, height, stride, 85)
+            _ => EncodeJpeg(rgba, width, height, stride, 85, metadata)
         };
     }
 
     private static (byte[] Bytes, string MediaType, string Ext) EncodeJpeg(
-        byte[] rgba, int width, int height, int stride, int quality)
+        byte[] rgba, int width, int height, int stride, int quality, in ImageMetadata metadata)
     {
         var capacity = ImageCodec.GetMaxEncodedSize(width, height, ImgCs.ImageFormat.Jpeg);
         var buffer = new byte[capacity];
         if (!ImageCodec.TryEncodeJpeg(rgba, width, height, stride,
-                new JpegEncodeOptions { Quality = Math.Clamp(quality, 1, 100), Sampling = JpegSampling.Ycbcr444 },
+                new JpegEncodeOptions
+                {
+                    Quality = Math.Clamp(quality, 1, 100),
+                    Sampling = JpegSampling.Ycbcr444,
+                    Metadata = metadata,
+                },
                 buffer, out var written, out var error))
         {
             throw new InvalidOperationException($"JPEG 编码失败: {error}");
@@ -709,12 +692,16 @@ public static class TemplateAssetTransforms
     }
 
     private static (byte[] Bytes, string MediaType, string Ext) EncodePng(
-        byte[] rgba, int width, int height, int stride)
+        byte[] rgba, int width, int height, int stride, in ImageMetadata metadata)
     {
         var capacity = ImageCodec.GetMaxEncodedSize(width, height, ImgCs.ImageFormat.Png);
         var buffer = new byte[capacity];
         if (!ImageCodec.TryEncodePng(rgba, width, height, stride,
-                new PngEncodeOptions { CompressionLevel = PngCompressionLevel.Best },
+                new PngEncodeOptions
+                {
+                    CompressionLevel = PngCompressionLevel.Best,
+                    Metadata = metadata,
+                },
                 buffer, out var written, out var error))
         {
             throw new InvalidOperationException($"PNG 编码失败: {error}");
@@ -724,12 +711,16 @@ public static class TemplateAssetTransforms
     }
 
     private static (byte[] Bytes, string MediaType, string Ext) EncodeWebpLossy(
-        byte[] rgba, int width, int height, int stride, int quality)
+        byte[] rgba, int width, int height, int stride, int quality, in ImageMetadata metadata)
     {
         var capacity = ImageCodec.GetMaxEncodedSize(width, height, ImgCs.ImageFormat.Webp);
         var buffer = new byte[capacity];
         if (!ImageCodec.TryEncodeWebpLossy(rgba, width, height, stride,
-                new WebpLossyEncodeOptions { Quality = Math.Clamp(quality, 1, 100) },
+                new WebpLossyEncodeOptions
+                {
+                    Quality = Math.Clamp(quality, 1, 100),
+                    Metadata = metadata,
+                },
                 buffer, out var written, out var error))
         {
             throw new InvalidOperationException($"WebP 编码失败: {error}");

@@ -635,6 +635,40 @@ public class ImageProcessorTests
     }
 
     [Fact]
+    public async Task ProcessAsync_无损WebP源_输出保持无损()
+    {
+        // 无损 VP8L 源若按有损重编码，会丢质量并把小体积图放大数倍（0.2.0 时代的
+        // 644 B → 2872 B）。0.3.0 的 IsLossless + TryEncodeWebpLossless 让重编码保持无损。
+        var rgba = TestImageFactory.SolidRgba(40, 30, 10, 200, 10);
+        var capacity = ImgCs.ImageCodec.GetMaxEncodedSize(40, 30, ImgCs.ImageFormat.Webp);
+        var buffer = new byte[capacity];
+        Assert.True(ImgCs.ImageCodec.TryEncodeWebpLossless(
+            rgba, 40, 30, 40 * 4, ImgCs.WebpLosslessEncodeOptions.Default,
+            buffer, out var written, out var encodeError), $"无损 WebP 夹具编码失败: {encodeError}");
+        var source = buffer.AsSpan(0, written).ToArray();
+
+        // 夹具自检：源确实是无损 WebP
+        Assert.True(ImgCs.ImageCodec.TryReadInfo(source, out var sourceInfo, out _));
+        Assert.True(sourceInfo.IsLossless);
+
+        var result = await _processor.ProcessAsync(
+            new AssetFile
+            {
+                SourcePath = "lossless.webp",
+                MediaType = "image/webp",
+                Content = source,
+                ModifiedTime = DateTimeOffset.UtcNow
+            },
+            ImageProcessingOptions.Default);
+
+        Assert.True(ImgCs.ImageCodec.TryReadInfo(result.Content.Span, out var outputInfo, out _));
+        Assert.True(outputInfo.IsLossless, "无损源重编码后应保持无损");
+        Assert.True(
+            result.Content.Length < source.Length * 2,
+            $"无损重编码不应膨胀（源 {source.Length} B，产物 {result.Content.Length} B）");
+    }
+
+    [Fact]
     public async Task ProcessAsync_动画WebP有变换应该保留帧()
     {
         // imgcs 0.2.0 起提供动画 WebP 帧编码；产物为有损，只断言帧数与画布

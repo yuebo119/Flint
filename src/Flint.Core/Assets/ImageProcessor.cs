@@ -54,6 +54,11 @@ public sealed class ImageProcessor : IImageProcessor
         var outputFormat = ResolveOutputFormat(options.OutputFormat, image.Extension);
         var noResize = options.Width is null && options.Height is null;
 
+        // 源元数据一次读取，编码侧交给 imgcs 按容器规范写回（只保留 RGB ICC）。
+        // 方向不在这里处理：0.3.0 起解码器的 ApplyOrientation 覆盖 JPEG/PNG/WebP，
+        // 像素在解码时转正，EXIF 不写回，不会出现二次旋转。
+        var metadata = ReadWritableMetadata(image.Content);
+
         byte[]? content = null;
         string mediaType = "";
         string extension = "";
@@ -65,7 +70,12 @@ public sealed class ImageProcessor : IImageProcessor
         // - 原格式且无尺寸变换：直通原字节，保留动画（免一次解码 + 编码）
         // - 同格式且有变换：逐帧变换后按容器重新编码（imgcs 0.2.0 起三种都支持）
         // - 转其他格式：取首帧走静态路径
-        if (sourceFormat is CsImageFormat.Gif or CsImageFormat.Png or CsImageFormat.Webp)
+        // 先用头信息的 FrameCount 判定：TryEnumerateFrames 对静态图会完整解码一次，
+        // 不判会与 ProcessStatic 的解码重复。读头失败时退回枚举，避免漏掉动画。
+        var hasAnimation = sourceFormat is CsImageFormat.Gif or CsImageFormat.Png or CsImageFormat.Webp
+            && (!ImageCodec.TryReadInfo(image.Content.Span, out var headerInfo, out _)
+                || headerInfo.FrameCount > 1);
+        if (hasAnimation)
         {
             var frames = new List<AnimationFrame>();
             if (ImageCodec.TryEnumerateFrames(image.Content.Span, frames, out var canvas, out _)
@@ -82,7 +92,7 @@ public sealed class ImageProcessor : IImageProcessor
                 else if (outputFormat == sourceFormat)
                 {
                     content = TryEncodeAnimated(
-                        image.Content, frames, canvas, sourceFormat, options, cancellationToken);
+                        image.Content, frames, canvas, sourceFormat, options, metadata, cancellationToken);
                     if (content is not null)
                     {
                         (mediaType, extension) = FormatMedia(sourceFormat);
@@ -99,7 +109,7 @@ public sealed class ImageProcessor : IImageProcessor
         if (content is null)
         {
             (content, mediaType, extension) = ProcessStatic(
-                image.Content, sourceFormat, options, image.Extension, cancellationToken,
+                image.Content, sourceFormat, options, image.Extension, metadata, cancellationToken,
                 firstFrame, canvasWidth, canvasHeight);
         }
 
@@ -143,8 +153,9 @@ public sealed class ImageProcessor : IImageProcessor
         // 使用默认宽度（如果未指定）
         var targetWidths = widths.Length > 0 ? widths : DefaultResponsiveWidths;
 
-        // 只读头信息获取原始宽度（不解码整图）。ApplyOrientation 与后续解码一致：
-        // EXIF 方向 5..8 时宽高互换，响应式宽度按显示坐标系计算
+        // 只读头信息获取原始宽度（不解码整图）。ApplyOrientation 生效时
+        // TryReadInfo 返回输出坐标系尺寸（方向 5..8 已按显示坐标宽高互换），
+        // 响应式宽度直接按此计算，不再叠加 Flint 侧的互换。
         var decodeOptions = new DecodeOptions { ApplyOrientation = true };
         var format = DetectWhitelistedFormat(image.Content.Span, image.SourcePath);
         if (!ImageCodec.TryReadInfo(image.Content.Span, out var info, out var infoError, decodeOptions))
@@ -152,9 +163,7 @@ public sealed class ImageProcessor : IImageProcessor
             throw CreateDecodeError(infoError, format);
         }
 
-        // PNG/WebP 的方向不在 imgcs 的 ApplyOrientation 能力位内，5..8 需按显示坐标系互换
-        var orientation = ImageMetadataSupport.ReadOrientation(image.Content, format);
-        var originalWidth = orientation is 5 or 6 or 7 or 8 ? info.Height : info.Width;
+        var originalWidth = info.Width;
 
         // 过滤掉非正值与大于原始宽度的目标宽度（0/负宽度使缩放内核报 InvalidArgument，
         // 整批响应式图失败）
@@ -256,6 +265,26 @@ public sealed class ImageProcessor : IImageProcessor
     }
 
     /// <summary>
+    /// 读取源中需要写回的元数据：只保留 ICC 且必须是 RGB 色彩空间。
+    /// EXIF/XMP 不写回——方向已由解码器固化进像素（再写 EXIF 会二次旋转），
+    /// 其余标签对站点展示无价值且携带定位隐私；ICC 决定广色域源的颜色解释，
+    /// 丢失会让浏览器按 sRGB 处理而偏色。CMYK/灰度 profile 与 RGB 像素不匹配，
+    /// 写回只会制造更严重的偏色，同样丢弃。快照引用输入缓冲，读头不解压 ICC。
+    /// </summary>
+    internal static ImageMetadata ReadWritableMetadata(ReadOnlyMemory<byte> content)
+    {
+        if (!ImageCodec.TryReadMetadata(content, out var metadata, out _) || !metadata.HasIccProfile)
+        {
+            return ImageMetadata.Empty;
+        }
+
+        var profile = ImageCodec.ReadIccProfileInfo(metadata.IccProfile.Span);
+        return profile is { IsValid: true, ColorSpace: IccColorSpace.Rgb }
+            ? new ImageMetadata(metadata.IccProfile, ReadOnlyMemory<byte>.Empty, ReadOnlyMemory<byte>.Empty, 1)
+            : ImageMetadata.Empty;
+    }
+
+    /// <summary>
     /// 静态图像处理：解码 → 变换 → 编码。解码与变换缓冲走 ArrayPool，
     /// 编码结果拷贝为独立 byte[] 返回（ProcessedAsset 长期持有）。
     /// </summary>
@@ -264,6 +293,7 @@ public sealed class ImageProcessor : IImageProcessor
         CsImageFormat sourceFormat,
         ImageProcessingOptions options,
         string originalExtension,
+        ImageMetadata metadata,
         CancellationToken cancellationToken,
         AnimationFrame? firstFrame = null,
         int canvasWidth = 0,
@@ -272,19 +302,22 @@ public sealed class ImageProcessor : IImageProcessor
         cancellationToken.ThrowIfCancellationRequested();
 
         var span = content.Span;
-        // EXIF 方向：旧实现是「像素保持原向 + 产物保留 EXIF」，浏览器按 EXIF 旋转显示；
-        // imgcs 编码不回写 EXIF，改为解码时按 EXIF 转正，保证无 EXIF 时显示方向仍正确。
-        // JPEG 走 ApplyOrientation 能力位；PNG/WebP 未声明该能力，由本层补像素级转正。
-        var decodeOptions = new DecodeOptions { ApplyOrientation = true };
-        var orientation = firstFrame is null
-            ? ImageMetadataSupport.ReadOrientation(content, sourceFormat)
-            : 1;
-        var iccProfile = ImageMetadataSupport.ReadRgbIccProfile(content, sourceFormat);
+        // 方向由解码器转正：0.3.0 起 JPEG（APP1）、PNG（eXIf）、WebP（EXIF）都声明
+        // Orientation 能力，解码输出即显示坐标系，宽高在 5..8 时已互换。
+        // 解码器同时按块级检查取消令牌。动画首帧是已合成的整画布，无需再转。
+        var decodeOptions = new DecodeOptions
+        {
+            ApplyOrientation = firstFrame is null,
+            CancellationToken = cancellationToken,
+        };
 
         int sourceWidth;
         int sourceHeight;
         byte[]? sourceBuffer = null;
         byte[]? targetBuffer = null;
+        // 无损源（WebP VP8L 等）：输出 WebP 且未显式指定格式时保持无损，
+        // 否则有损重编码会把 644 B 的无损图放大到 2872 B（+346%）并丢质量。
+        var sourceLossless = false;
         try
         {
             ReadOnlyMemory<byte> sourcePixelsMemory;
@@ -304,6 +337,7 @@ public sealed class ImageProcessor : IImageProcessor
 
                 sourceWidth = info.Width;
                 sourceHeight = info.Height;
+                sourceLossless = info.IsLossless;
                 var sourceBytes = checked((long)sourceWidth * sourceHeight * 4);
                 if (sourceBytes > int.MaxValue)
                 {
@@ -319,19 +353,6 @@ public sealed class ImageProcessor : IImageProcessor
                 }
 
                 sourcePixelsMemory = sourceBuffer.AsMemory(0, (int)sourceBytes);
-
-                if (orientation is >= 2 and <= 8)
-                {
-                    sourcePixelsMemory = ImageMetadataSupport.ApplyOrientation(
-                        sourcePixelsMemory.Span,
-                        sourceWidth,
-                        sourceHeight,
-                        orientation,
-                        out var orientedWidth,
-                        out var orientedHeight);
-                    sourceWidth = orientedWidth;
-                    sourceHeight = orientedHeight;
-                }
             }
 
             var sourcePixels = sourcePixelsMemory.Span;
@@ -385,13 +406,15 @@ public sealed class ImageProcessor : IImageProcessor
                 outputHeight = targetHeight;
             }
 
-            var encoded = EncodeStatic(
+            return EncodeStatic(
                 outputPixels, outputWidth, outputHeight, options.OutputFormat, options.Quality,
-                originalExtension);
-            // ICC 回写：imgcs 编码器不写 profile，广色域源图丢失后浏览器按 sRGB 解释会偏色
-            var finalContent = ImageMetadataSupport.InjectIccProfile(
-                encoded.Content, encoded.MediaType, iccProfile.Span);
-            return (finalContent, encoded.MediaType, encoded.Extension);
+                originalExtension, metadata,
+                // 只有尺寸未变且未显式指定输出格式时才保持无损：缩放属于重编码，
+                // 按质量参数有损输出才不会让响应式档位体积失控。
+                keepLossless: sourceLossless
+                    && options.OutputFormat == CoreImageFormat.Original
+                    && outputWidth == sourceWidth
+                    && outputHeight == sourceHeight);
         }
         finally
         {
@@ -419,6 +442,7 @@ public sealed class ImageProcessor : IImageProcessor
         ImgCs.ImageInfo canvas,
         CsImageFormat format,
         ImageProcessingOptions options,
+        in ImageMetadata metadata,
         CancellationToken cancellationToken)
     {
         if (frames.Count <= 1)
@@ -504,7 +528,7 @@ public sealed class ImageProcessor : IImageProcessor
                     output = new byte[ImageCodec.GetMaxEncodedSizePngFrames(targetWidth, targetHeight, frames.Count)];
                     if (!ImageCodec.TryEncodePngFrames(
                             encodedFrames, targetWidth, targetHeight,
-                            new ApngEncodeOptions { LoopCount = loopCount },
+                            new ApngEncodeOptions { LoopCount = loopCount, Metadata = metadata },
                             output, out written, out encodeError))
                     {
                         throw new InvalidOperationException($"动画 APNG 编码失败: {encodeError}");
@@ -516,7 +540,12 @@ public sealed class ImageProcessor : IImageProcessor
                     output = new byte[ImageCodec.GetMaxEncodedSizeWebpFrames(targetWidth, targetHeight, frames.Count)];
                     if (!ImageCodec.TryEncodeWebpFrames(
                             encodedFrames, targetWidth, targetHeight,
-                            new WebpAnimationEncodeOptions { LoopCount = loopCount, Quality = quality },
+                            new WebpAnimationEncodeOptions
+                            {
+                                LoopCount = loopCount,
+                                Quality = quality,
+                                Metadata = metadata,
+                            },
                             output, out written, out encodeError))
                     {
                         throw new InvalidOperationException($"动画 WebP 编码失败: {encodeError}");
@@ -552,13 +581,18 @@ public sealed class ImageProcessor : IImageProcessor
 
     /// <summary>
     /// 解码错误映射。JPEG 的能力边界（算术编码、12 位等）给出可操作提示；
-    /// CMYK/YCCK 自 imgcs 0.2.0 起支持（ADR-033），不再列入不支持清单。
+    /// CMYK/YCCK 自 imgcs 0.2.0 起支持（ADR-033）。取消由解码器的块级检查返回
+    /// <see cref="DecodeError.Cancelled"/>，映射为 <see cref="OperationCanceledException"/>，
+    /// 让调用方的取消语义不被误报成构建错误。
     /// </summary>
-    private static InvalidOperationException CreateDecodeError(DecodeError error, CsImageFormat format) =>
-        error == DecodeError.UnsupportedFeature && format == CsImageFormat.Jpeg
-            ? new InvalidOperationException(
-                "JPEG 变体不受支持（算术编码、12 位等）：请先转换为基线或渐进式 8 位 JPEG")
-            : new InvalidOperationException($"图像读取或解码失败: {error}");
+    private static Exception CreateDecodeError(DecodeError error, CsImageFormat format) => error switch
+    {
+        DecodeError.Cancelled => new OperationCanceledException(),
+        DecodeError.UnsupportedFeature when format == CsImageFormat.Jpeg =>
+            new InvalidOperationException(
+                "JPEG 变体不受支持（算术编码、12 位等）：请先转换为基线或渐进式 8 位 JPEG"),
+        _ => new InvalidOperationException($"图像读取或解码失败: {error}"),
+    };
 
     /// <summary>
     /// 缩放模式映射：Fit/Pad 都映射到 imgcs 的 Fit（等比装入目标框并居中，
@@ -611,7 +645,8 @@ public sealed class ImageProcessor : IImageProcessor
 
     /// <summary>
     /// 编码图像。容量按 imgcs 的 GetMaxEncodedSize 上界预分配；
-    /// 输出裁剪到实际写入长度。
+    /// 输出裁剪到实际写入长度。ICC 由编码器按容器规范写回，EXIF 不写
+    /// （方向已随像素固化），不在此重复处理。
     /// </summary>
     private static (byte[] Content, string MediaType, string Extension) EncodeStatic(
         ReadOnlySpan<byte> pixels,
@@ -619,7 +654,9 @@ public sealed class ImageProcessor : IImageProcessor
         int height,
         CoreImageFormat format,
         int quality,
-        string originalExtension)
+        string originalExtension,
+        in ImageMetadata metadata,
+        bool keepLossless)
     {
         var stride = width * 4;
         var effectiveFormat = format == CoreImageFormat.Original
@@ -628,17 +665,20 @@ public sealed class ImageProcessor : IImageProcessor
 
         return effectiveFormat switch
         {
-            CsImageFormat.Jpeg => EncodeJpeg(pixels, width, height, stride, quality),
-            CsImageFormat.Png => EncodePng(pixels, width, height, stride),
+            CsImageFormat.Jpeg => EncodeJpeg(pixels, width, height, stride, quality, metadata),
+            CsImageFormat.Png => EncodePng(pixels, width, height, stride, metadata),
             // AVIF 已在 MapOutputFormat 回退为 WebP
-            CsImageFormat.Webp => EncodeWebpLossy(pixels, width, height, stride, quality),
+            CsImageFormat.Webp when keepLossless => EncodeWebpLossless(pixels, width, height, stride, metadata),
+            CsImageFormat.Webp => EncodeWebpLossy(pixels, width, height, stride, quality, metadata),
+            // GIF 容器没有 ICC/EXIF 标准位，无元数据可写
             CsImageFormat.Gif => EncodeGif(pixels, width, height, stride),
-            _ => EncodeJpeg(pixels, width, height, stride, quality)
+            _ => EncodeJpeg(pixels, width, height, stride, quality, metadata)
         };
     }
 
     private static (byte[] Content, string MediaType, string Extension) EncodeJpeg(
-        ReadOnlySpan<byte> pixels, int width, int height, int stride, int quality)
+        ReadOnlySpan<byte> pixels, int width, int height, int stride, int quality,
+        in ImageMetadata metadata)
     {
         // 固定 4:4:4：imgcs 0.2.0 的 4:2:0 色度路径在重编码上仍明显弱于基线
         // （PIL 标准解码：JPEG 源纯色 31-47dB vs 基线 50-99dB，棋盘 22.3 vs 43.2）。
@@ -647,6 +687,7 @@ public sealed class ImageProcessor : IImageProcessor
         {
             Quality = Math.Clamp(quality, 1, 100),
             Sampling = JpegSampling.Ycbcr444,
+            Metadata = metadata,
         };
         var capacity = ImageCodec.GetMaxEncodedSize(width, height, CsImageFormat.Jpeg);
         var buffer = ArrayPool<byte>.Shared.Rent(capacity);
@@ -666,9 +707,13 @@ public sealed class ImageProcessor : IImageProcessor
     }
 
     private static (byte[] Content, string MediaType, string Extension) EncodePng(
-        ReadOnlySpan<byte> pixels, int width, int height, int stride)
+        ReadOnlySpan<byte> pixels, int width, int height, int stride, in ImageMetadata metadata)
     {
-        var options = new PngEncodeOptions { CompressionLevel = PngCompressionLevel.Best };
+        var options = new PngEncodeOptions
+        {
+            CompressionLevel = PngCompressionLevel.Best,
+            Metadata = metadata,
+        };
         var capacity = ImageCodec.GetMaxEncodedSize(width, height, CsImageFormat.Png);
         var buffer = ArrayPool<byte>.Shared.Rent(capacity);
         try
@@ -687,9 +732,14 @@ public sealed class ImageProcessor : IImageProcessor
     }
 
     private static (byte[] Content, string MediaType, string Extension) EncodeWebpLossy(
-        ReadOnlySpan<byte> pixels, int width, int height, int stride, int quality)
+        ReadOnlySpan<byte> pixels, int width, int height, int stride, int quality,
+        in ImageMetadata metadata)
     {
-        var options = new WebpLossyEncodeOptions { Quality = Math.Clamp(quality, 1, 100) };
+        var options = new WebpLossyEncodeOptions
+        {
+            Quality = Math.Clamp(quality, 1, 100),
+            Metadata = metadata,
+        };
         var capacity = ImageCodec.GetMaxEncodedSize(width, height, CsImageFormat.Webp);
         var buffer = ArrayPool<byte>.Shared.Rent(capacity);
         try
@@ -697,6 +747,32 @@ public sealed class ImageProcessor : IImageProcessor
             if (!ImageCodec.TryEncodeWebpLossy(pixels, width, height, stride, options, buffer, out var written, out var error))
             {
                 throw new InvalidOperationException($"WebP 编码失败: {error}");
+            }
+
+            return (buffer.AsSpan(0, written).ToArray(), "image/webp", ".webp");
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>
+    /// 无损 WebP 编码：为无损源（VP8L）保留无损特性。有损重编码会让小体积无损图
+    /// 膨胀数倍并丢质量；容量上界沿用通用 GetMaxEncodedSize。
+    /// </summary>
+    private static (byte[] Content, string MediaType, string Extension) EncodeWebpLossless(
+        ReadOnlySpan<byte> pixels, int width, int height, int stride, in ImageMetadata metadata)
+    {
+        var options = new WebpLosslessEncodeOptions { Metadata = metadata };
+        var capacity = ImageCodec.GetMaxEncodedSize(width, height, CsImageFormat.Webp);
+        var buffer = ArrayPool<byte>.Shared.Rent(capacity);
+        try
+        {
+            if (!ImageCodec.TryEncodeWebpLossless(
+                    pixels, width, height, stride, options, buffer, out var written, out var error))
+            {
+                throw new InvalidOperationException($"WebP 无损编码失败: {error}");
             }
 
             return (buffer.AsSpan(0, written).ToArray(), "image/webp", ".webp");

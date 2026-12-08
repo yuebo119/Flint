@@ -1,7 +1,7 @@
 // Flint 静态站点生成器
-// ImgCs 迁移的元数据回归锁定：
-// - PNG/WebP 的 EXIF 方向不在 imgcs 的 ApplyOrientation 能力位内，由 Flint 补像素级转正
-// - ICC 编码器不回写，由 Flint 在编码后注入（JPEG APP2 / PNG iCCP），仅限 RGB profile
+// 图像元数据回归锁定（ImgCs 0.3.0 原生能力）：
+// - 方向：解码器 ApplyOrientation 覆盖 JPEG/PNG/WebP，像素转正、产物方向归一化为 1
+// - ICC：编码器按容器规范写回（JPEG APP2 / PNG iCCP / WebP ICCP），只写 RGB profile
 //
 // 断言以像素值与 imgcs 的元数据解析为准，不依赖生产辅助类的结果自证：
 // 输入端先用 imgcs 确认夹具的方向/profile 被正确识别，再处理并断言输出。
@@ -111,6 +111,41 @@ public class ImageMetadataRegressionTests
 
         Assert.True(ImageCodec.TryReadMetadata(result.Content, out var outputMetadata, out _));
         Assert.True(outputMetadata.HasIccProfile, "重编码后应保留 ICC profile");
+        Assert.True(
+            outputMetadata.IccProfile.Span.SequenceEqual(icc),
+            "输出 ICC 应与源 profile 逐字节一致");
+    }
+
+    /// <summary>
+    /// WebP 的 ICC 依赖 VP8X 容器与 ICCP 块。0.2.0 时代 imgcs 不写 VP8X，
+    /// Flint 登记为能力边界；0.3.0 原生写回后该边界消除，产物必须保留 profile。
+    /// </summary>
+    [Fact]
+    public async Task ProcessAsync_源带WebP_ICC_输出保留profile()
+    {
+        var icc = TestImageFactory.FakeIcc("RGB ");
+        var rgba = TestImageFactory.SolidRgba(20, 10, 10, 120, 200);
+        var capacity = ImageCodec.GetMaxEncodedSize(20, 10, ImgCs.ImageFormat.Webp);
+        var buffer = new byte[capacity];
+        Assert.True(ImageCodec.TryEncodeWebpLossy(
+            rgba, 20, 10, 20 * 4,
+            new WebpLossyEncodeOptions
+            {
+                Quality = 90,
+                Metadata = new ImageMetadata(icc, ReadOnlyMemory<byte>.Empty, ReadOnlyMemory<byte>.Empty, 1),
+            },
+            buffer, out var written, out var encodeError), $"WebP 夹具编码失败: {encodeError}");
+
+        var source = buffer.AsSpan(0, written).ToArray();
+        // 夹具自检：源 WebP 确实携带 ICC，否则测试没有验证对象
+        Assert.True(ImageCodec.TryReadMetadata(source, out var inputMetadata, out _));
+        Assert.True(inputMetadata.IccProfile.Span.SequenceEqual(icc));
+
+        var result = await _processor.ProcessAsync(
+            Asset(source, "icc.webp", "image/webp"), ImageProcessingOptions.Default);
+
+        Assert.True(ImageCodec.TryReadMetadata(result.Content, out var outputMetadata, out _));
+        Assert.True(outputMetadata.HasIccProfile, "WebP 重编码后应保留 ICC profile");
         Assert.True(
             outputMetadata.IccProfile.Span.SequenceEqual(icc),
             "输出 ICC 应与源 profile 逐字节一致");

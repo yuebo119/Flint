@@ -17,15 +17,16 @@
     <PackageVersion Include="Fluid.SourceGenerator" Version="3.0.0" />
     <!-- Markdown 解析 -->
     <PackageVersion Include="Markdig" Version="1.6.0" />
-    <!-- 图像处理：ImgCs 0.2.0（MIT，纯托管，NativeAOT 兼容，零第三方运行时依赖）。
-         2026-12-07 由 SixLabors.ImageSharp 3.1.12 迁移（0.1.0），2026-12-08 升 0.2.0：
-         新增 CMYK/YCCK 解码、动画信息查询与 APNG/动画 WebP 帧编码，WebP 有损质量追平
-         基线。迁移原因：ImageSharp 3.2.0 起强制构建期许可校验，而 3.1.12 带 6 条已
+    <!-- 图像处理：ImgCs 0.3.0（MIT，纯托管，NativeAOT 兼容，零第三方运行时依赖）。
+         2026-12-07 由 SixLabors.ImageSharp 3.1.12 迁移（0.1.0），2026-12-08 升 0.2.0，
+         2026-12-09 升 0.3.0：元数据读写（ICC/EXIF/XMP 原生写回，含 WebP VP8X）、
+         完整头信息一次读取、PNG/WebP 方向转正、Gray8/Rgb24 源布局直写、动画帧差编码、
+         解码取消。迁移原因：ImageSharp 3.2.0 起强制构建期许可校验，而 3.1.12 带 6 条已
          公告漏洞（4 High + 2 Moderate），构成「升级被许可阻断、留旧版带漏洞」的死结；
          迁移同时移除了 Directory.Build.props 的 6 条 NuGetAuditSuppress。
          行为差异见 THIRD-PARTY-NOTICES.md 的迁移记录。 -->
-    <PackageVersion Include="ImgCs" Version="0.2.0" />
-    <PackageVersion Include="ImgCs.Imaging" Version="0.2.0" />
+    <PackageVersion Include="ImgCs" Version="0.3.0" />
+    <PackageVersion Include="ImgCs.Imaging" Version="0.3.0" />
     <!-- 配置解析：YAML 换 VYaml，TOML 换 Tommy。
          PerformanceCounter 走 .NET 11 GA 正式线（与 TFM 对齐） -->
     <PackageVersion Include="System.Diagnostics.PerformanceCounter" Version="11.0.0" />

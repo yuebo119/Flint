@@ -762,8 +762,10 @@ public sealed partial class BuiltinTemplateFunctions
                 return new ScriptObject();
             }
             // TryReadInfo 只解析头信息；非白名单位图/损坏文件返回空对象
-            // （含 SVG 走文本路径到不了这里——Hugo 对 SVG 的 Config 同样无位图尺寸）
-            if (ImgCs.ImageCodec.TryReadInfo(bytes.Value.Span, out var info, out _))
+            // （含 SVG 走文本路径到不了这里——Hugo 对 SVG 的 Config 同样无位图尺寸）。
+            // ApplyOrientation 与 srcset/解码同口径：带 EXIF 方向的图返回显示坐标尺寸。
+            if (ImgCs.ImageCodec.TryReadInfo(
+                    bytes.Value.Span, out var info, out _, new ImgCs.DecodeOptions { ApplyOrientation = true }))
             {
                 return new ScriptObject
                 {
