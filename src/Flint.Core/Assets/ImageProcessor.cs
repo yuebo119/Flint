@@ -146,12 +146,15 @@ public sealed class ImageProcessor : IImageProcessor
         // 只读头信息获取原始宽度（不解码整图）。ApplyOrientation 与后续解码一致：
         // EXIF 方向 5..8 时宽高互换，响应式宽度按显示坐标系计算
         var decodeOptions = new DecodeOptions { ApplyOrientation = true };
+        var format = DetectWhitelistedFormat(image.Content.Span, image.SourcePath);
         if (!ImageCodec.TryReadInfo(image.Content.Span, out var info, out var infoError, decodeOptions))
         {
-            throw CreateDecodeError(infoError, DetectWhitelistedFormat(image.Content.Span, image.SourcePath));
+            throw CreateDecodeError(infoError, format);
         }
 
-        var originalWidth = info.Width;
+        // PNG/WebP 的方向不在 imgcs 的 ApplyOrientation 能力位内，5..8 需按显示坐标系互换
+        var orientation = ImageMetadataSupport.ReadOrientation(image.Content, format);
+        var originalWidth = orientation is 5 or 6 or 7 or 8 ? info.Height : info.Width;
 
         // 过滤掉非正值与大于原始宽度的目标宽度（0/负宽度使缩放内核报 InvalidArgument，
         // 整批响应式图失败）
@@ -270,8 +273,13 @@ public sealed class ImageProcessor : IImageProcessor
 
         var span = content.Span;
         // EXIF 方向：旧实现是「像素保持原向 + 产物保留 EXIF」，浏览器按 EXIF 旋转显示；
-        // imgcs 编码不回写 EXIF，改为解码时按 EXIF 转正，保证无 EXIF 时显示方向仍正确
+        // imgcs 编码不回写 EXIF，改为解码时按 EXIF 转正，保证无 EXIF 时显示方向仍正确。
+        // JPEG 走 ApplyOrientation 能力位；PNG/WebP 未声明该能力，由本层补像素级转正。
         var decodeOptions = new DecodeOptions { ApplyOrientation = true };
+        var orientation = firstFrame is null
+            ? ImageMetadataSupport.ReadOrientation(content, sourceFormat)
+            : 1;
+        var iccProfile = ImageMetadataSupport.ReadRgbIccProfile(content, sourceFormat);
 
         int sourceWidth;
         int sourceHeight;
@@ -311,6 +319,19 @@ public sealed class ImageProcessor : IImageProcessor
                 }
 
                 sourcePixelsMemory = sourceBuffer.AsMemory(0, (int)sourceBytes);
+
+                if (orientation is >= 2 and <= 8)
+                {
+                    sourcePixelsMemory = ImageMetadataSupport.ApplyOrientation(
+                        sourcePixelsMemory.Span,
+                        sourceWidth,
+                        sourceHeight,
+                        orientation,
+                        out var orientedWidth,
+                        out var orientedHeight);
+                    sourceWidth = orientedWidth;
+                    sourceHeight = orientedHeight;
+                }
             }
 
             var sourcePixels = sourcePixelsMemory.Span;
@@ -367,7 +388,10 @@ public sealed class ImageProcessor : IImageProcessor
             var encoded = EncodeStatic(
                 outputPixels, outputWidth, outputHeight, options.OutputFormat, options.Quality,
                 originalExtension);
-            return encoded;
+            // ICC 回写：imgcs 编码器不写 profile，广色域源图丢失后浏览器按 sRGB 解释会偏色
+            var finalContent = ImageMetadataSupport.InjectIccProfile(
+                encoded.Content, encoded.MediaType, iccProfile.Span);
+            return (finalContent, encoded.MediaType, encoded.Extension);
         }
         finally
         {
@@ -527,13 +551,13 @@ public sealed class ImageProcessor : IImageProcessor
     };
 
     /// <summary>
-    /// 解码错误映射。JPEG 的能力边界（CMYK/YCCK、算术编码、12 位）给出可操作提示：
-    /// 旧 ImageSharp 能解 CMYK，imgcs 明确不支持，站点侧需要用户先转 sRGB
+    /// 解码错误映射。JPEG 的能力边界（算术编码、12 位等）给出可操作提示；
+    /// CMYK/YCCK 自 imgcs 0.2.0 起支持（ADR-033），不再列入不支持清单。
     /// </summary>
     private static InvalidOperationException CreateDecodeError(DecodeError error, CsImageFormat format) =>
         error == DecodeError.UnsupportedFeature && format == CsImageFormat.Jpeg
             ? new InvalidOperationException(
-                "JPEG 变体不受支持（CMYK/YCCK、算术编码、12 位等）：请先转换为基线或渐进式 sRGB JPEG")
+                "JPEG 变体不受支持（算术编码、12 位等）：请先转换为基线或渐进式 8 位 JPEG")
             : new InvalidOperationException($"图像读取或解码失败: {error}");
 
     /// <summary>

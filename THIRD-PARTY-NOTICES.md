@@ -11,8 +11,8 @@ Flint 本体以 MIT 许可发布（见 `LICENSE`）。本文档对应 0.4.0 线�
 | Scriban | 7.6.1 | BSD-2-Clause | Hugo 兼容模板引擎 |
 | Fluid.Core | 3.0.0 | MIT | Liquid 主力模板引擎 |
 | Markdig | 1.6.0 | BSD-2-Clause | Markdown 解析 |
-| ImgCs | 0.1.0 | MIT | 图片编解码（格式识别/解码/编码） |
-| ImgCs.Imaging | 0.1.0 | MIT | 图片重采样、几何变换与滤镜 |
+| ImgCs | 0.2.0 | MIT | 图片编解码（格式识别/解码/编码） |
+| ImgCs.Imaging | 0.2.0 | MIT | 图片重采样、几何变换与滤镜 |
 | Tommy | 3.1.2 | MIT | TOML 解析 |
 | VYaml | 1.6.1 | MIT | YAML 解析 |
 | System.Diagnostics.PerformanceCounter | 11.0.0 | MIT | DevTools 性能采样（仅开发工具） |
@@ -46,9 +46,17 @@ Flint 0.4.0 及之前使用 SixLabors.ImageSharp 3.1.12，原因是 ImageSharp �
 
 - 缩放与编码产物字节全部变化（重采样内核从浮点 Lanczos3 换为 Q16 定点两趟实现），
   站点指纹 URL 与 `--cache` 缓存首轮全量失效
-- 图像编码不再回写 EXIF/ICC 元数据。EXIF Orientation 改为解码时转正（`DecoderOptions
-  ApplyOrientation`），产物没有 EXIF 但浏览器显示方向与原图一致；ICC 色彩配置丢失，
-  非 sRGB 源（Adobe RGB/P3）重编码后按 sRGB 解释
+- 图像编码不回写 EXIF 元数据。EXIF Orientation 改为解码时转正：JPEG 走 imgcs 的
+  `DecodeOptions.ApplyOrientation`，PNG/WebP 不在其能力位内，由 Flint 在解码后按
+  EXIF 2.32 的 1..8 语义重排像素。产物没有 EXIF，但浏览器显示方向与原图一致
+- ICC 色彩配置由 Flint 在编码后补回（JPEG APP2 / PNG iCCP），仅限 RGB 色彩空间的
+  profile；CMYK/灰度 profile 与解码后的 RGB 像素不匹配，不回写。WebP 的 ICC 需要
+  VP8X 容器，暂不保留（WebP 源通常是 sRGB，视觉影响小）
+- 16 位 PNG 解码后按 8 位输出（imgcs 无 16 位输出能力；网页展示无差异）
+- 截断/损坏的 JPEG：imgcs 严格拒绝（旧 ImageSharp 能解码出部分图像）。资产管线在
+  `FailOnProcessingError=false`（默认）时回退直通原图，构建不失败但该图不被优化
+- 灰度 JPEG 重编码为彩色 JPEG（YCbCr 4:4:4），体积约 +48%（400×300 样本 6769 B
+  对旧实现 4577 B），像素值不变、视觉无差异
 - JPEG 编码固定 4:4:4 色度（基线默认 4:2:0）。保持 4:4:4 的原因：imgcs 的 4:2:0
   色度路径弱于基线（PIL 标准解码：JPEG 源纯色 31-47 dB 对基线 50-99 dB，棋盘
   22.3 对 43.2 dB）。4:4:4 下照片 PSNR 与基线持平（46.2 对 46.3 dB）、体积 +5%

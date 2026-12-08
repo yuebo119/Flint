@@ -1,3 +1,5 @@
+using System.IO.Compression;
+using System.Text;
 using ImgCs;
 
 namespace Flint.Core.Tests;
@@ -181,5 +183,154 @@ internal static class TestImageFactory
         }
 
         return 0;
+    }
+
+    // ---- 元数据夹具（方向 / ICC）：测试侧独立构造，不借用生产辅助类，避免同构自证 ----
+
+    /// <summary>3x2 唯一色 PNG：A(0,0) 红 B(1,0) 绿 C(2,0) 蓝 / D(0,1) 黄 E(1,1) 青 F(2,1) 品红</summary>
+    public static byte[] UniqueColors3x2Png()
+    {
+        (byte R, byte G, byte B)[] colors =
+        [
+            (255, 0, 0), (0, 255, 0), (0, 0, 255),
+            (255, 255, 0), (0, 255, 255), (255, 0, 255),
+        ];
+        var pixels = new byte[3 * 2 * 4];
+        for (var i = 0; i < colors.Length; i++)
+        {
+            pixels[(i * 4) + 0] = colors[i].R;
+            pixels[(i * 4) + 1] = colors[i].G;
+            pixels[(i * 4) + 2] = colors[i].B;
+            pixels[(i * 4) + 3] = 255;
+        }
+
+        return EncodePng(pixels, 3, 2);
+    }
+
+    /// <summary>给 PNG 追加 EXIF Orientation（eXIf chunk，TIFF 小端 IFD0 单条目）</summary>
+    public static byte[] WithPngOrientation(byte[] png, int orientation)
+    {
+        var tiff = new byte[26];
+        tiff[0] = (byte)'I';
+        tiff[1] = (byte)'I';
+        tiff[2] = 42;
+        tiff[4] = 8; // IFD0 偏移
+        tiff[8] = 1; // 条目数
+        tiff[10] = 0x12; // tag 0x0112 (Orientation)
+        tiff[11] = 0x01;
+        tiff[12] = 3; // SHORT
+        tiff[14] = 1; // count
+        tiff[18] = (byte)orientation;
+        return InsertPngChunk(png, "eXIf", tiff);
+    }
+
+    /// <summary>给 PNG 注入 iCCP（zlib 压缩）</summary>
+    public static byte[] WithPngIcc(byte[] png, byte[] icc)
+    {
+        byte[] compressed;
+        using (var stream = new MemoryStream())
+        {
+            using (var zlib = new ZLibStream(stream, CompressionLevel.SmallestSize, leaveOpen: true))
+            {
+                zlib.Write(icc);
+            }
+
+            compressed = stream.ToArray();
+        }
+
+        var data = new byte[4 + 1 + compressed.Length];
+        "ICC"u8.CopyTo(data);
+        data[3] = 0;
+        data[4] = 0;
+        compressed.CopyTo(data.AsSpan(5));
+        return InsertPngChunk(png, "iCCP", data);
+    }
+
+    /// <summary>给 JPEG 注入 APP2 ICC_PROFILE 段（单段，源 profile 小于 64KB 时足够）</summary>
+    public static byte[] WithJpegIcc(byte[] jpeg, byte[] icc)
+    {
+        // 段长度包含长度字段自身 2 字节
+        var segmentLength = 2 + 12 + 2 + icc.Length;
+        var output = new byte[jpeg.Length + 4 + segmentLength];
+        var position = 0;
+        output[position++] = jpeg[0];
+        output[position++] = jpeg[1];
+        output[position++] = 0xFF;
+        output[position++] = 0xE2;
+        output[position++] = (byte)(segmentLength >> 8);
+        output[position++] = (byte)segmentLength;
+        "ICC_PROFILE\0"u8.CopyTo(output.AsSpan(position));
+        position += 12;
+        output[position++] = 1;
+        output[position++] = 1;
+        icc.CopyTo(output.AsSpan(position));
+        position += icc.Length;
+        jpeg.AsSpan(2).CopyTo(output.AsSpan(position));
+        return output;
+    }
+
+    /// <summary>最小合法 ICC 头（size + 色彩空间 + 'acsp' 标记），够生产侧校验与注入</summary>
+    public static byte[] FakeIcc(string colorSpace)
+    {
+        var icc = new byte[136];
+        WriteBigEndian(icc.AsSpan(0, 4), (uint)icc.Length);
+        Encoding.ASCII.GetBytes(colorSpace, icc.AsSpan(16));
+        "acsp"u8.CopyTo(icc.AsSpan(36));
+        return icc;
+    }
+
+    private static byte[] InsertPngChunk(byte[] png, string type, ReadOnlySpan<byte> data)
+    {
+        var chunk = new byte[12 + data.Length];
+        WriteBigEndian(chunk.AsSpan(0, 4), (uint)data.Length);
+        Encoding.ASCII.GetBytes(type, chunk.AsSpan(4));
+        data.CopyTo(chunk.AsSpan(8));
+        WriteBigEndian(chunk.AsSpan(8 + data.Length), Crc32(chunk.AsSpan(4, 4 + data.Length)));
+
+        // IHDR 固定为签名后的第一个 chunk：8 + 25 = 33
+        const int AfterIhdr = 33;
+        var output = new byte[png.Length + chunk.Length];
+        png.AsSpan(0, AfterIhdr).CopyTo(output);
+        chunk.CopyTo(output.AsSpan(AfterIhdr));
+        png.AsSpan(AfterIhdr).CopyTo(output.AsSpan(AfterIhdr + chunk.Length));
+        return output;
+    }
+
+    private static void WriteBigEndian(Span<byte> destination, uint value)
+    {
+        destination[0] = (byte)(value >> 24);
+        destination[1] = (byte)(value >> 16);
+        destination[2] = (byte)(value >> 8);
+        destination[3] = (byte)value;
+    }
+
+    private static readonly uint[] CrcTable = BuildCrcTable();
+
+    private static uint[] BuildCrcTable()
+    {
+        var table = new uint[256];
+        for (uint n = 0; n < 256; n++)
+        {
+            var c = n;
+            for (var k = 0; k < 8; k++)
+            {
+                c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            }
+
+            table[n] = c;
+        }
+
+        return table;
+    }
+
+    private static uint Crc32(ReadOnlySpan<byte> data)
+    {
+        var crc = 0xFFFFFFFFu;
+        foreach (var value in data)
+        {
+            crc = CrcTable[(crc ^ value) & 0xFF] ^ (crc >> 8);
+        }
+
+        return crc ^ 0xFFFFFFFFu;
     }
 }

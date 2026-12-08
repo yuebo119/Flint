@@ -18,6 +18,7 @@
 // （签名干净的纯 string/IO 方法，不涉及 Scriban 类型）
 
 using System.Buffers;
+using Flint.Core.Assets;
 using ImgCs;
 using ImgCs.Imaging;
 
@@ -247,10 +248,15 @@ public static class TemplateAssetTransforms
 
         // TryReadInfo 只解析头信息；非白名单/不可识别内容返回 false（与旧实现
         // UnknownImageFormatException 的降级空值一致）。动画 WebP 的 ANMF 容器
-        // 不支持 TryReadInfo，用帧枚举取画布尺寸兜底
+        // 不支持 TryReadInfo，用帧枚举取画布尺寸兜底。
+        // EXIF 方向 5..8 的尺寸按显示坐标系报告：与 DecodeWhitelisted 的转正结果一致，
+        // srcset 才不会按源宽生成"比原图还宽"的档位。
         if (ImageCodec.TryReadInfo(bytes.Span, out var info, out _))
         {
-            return (info.Width, info.Height);
+            var orientation = ImageMetadataSupport.ReadOrientation(bytes, ImageCodec.DetectFormat(bytes.Span));
+            return orientation is 5 or 6 or 7 or 8
+                ? (info.Height, info.Width)
+                : (info.Width, info.Height);
         }
 
         var frames = new List<AnimationFrame>();
@@ -336,6 +342,9 @@ public static class TemplateAssetTransforms
         var outPixels = ApplyPlan(pixels, ow, oh, plan);
         var (outBytes, mediaType, ext) = EncodeImage(
             outPixels, plan.OutputWidth, plan.OutputHeight, spec.Format, bytes.Span);
+        // ICC 回写（srcset/resize 产物同样会丢 profile，见 ImageMetadataSupport 说明）
+        var icc = ImageMetadataSupport.ReadRgbIccProfile(bytes, sourceFormat);
+        outBytes = ImageMetadataSupport.InjectIccProfile(outBytes, mediaType, icc.Span);
         return BuildResource(source, op, spec, baseUrl, outBytes, mediaType, ext,
             plan.OutputWidth, plan.OutputHeight);
     }
@@ -602,7 +611,12 @@ public static class TemplateAssetTransforms
             throw new InvalidOperationException($"图像解码失败: {decodeError}");
         }
 
-        return pixels;
+        // PNG/WebP 的 EXIF 方向不在 imgcs 的 ApplyOrientation 能力位内，补像素级转正；
+        // 转正后宽高可能互换，调用方的几何计划必须按显示尺寸计算
+        var orientation = ImageMetadataSupport.ReadOrientation(bytes, format);
+        return orientation is >= 2 and <= 8
+            ? ImageMetadataSupport.ApplyOrientation(pixels, width, height, orientation, out width, out height)
+            : pixels;
     }
 
     /// <summary>Lanczos3 等比缩放到精确尺寸</summary>
