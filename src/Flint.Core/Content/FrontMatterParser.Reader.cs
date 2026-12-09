@@ -100,9 +100,31 @@ public sealed partial class FrontMatterParser
         remainingContent = TrimNewlines(afterStart[(endIndex + YamlDelimiter.Length)..]);
 
         var dict = new Dictionary<string, object>(StringComparer.Ordinal);
+        // B5.1：未知键（自定义 params）不再整段回退——按缩进收集为 YAML 片段，
+        // 循环结束后只对片段用 VYaml 解析并合并。原实现遇白名单外键即整体回退，
+        // 含自定义 params 的站点解析段全量付 VYaml 成本
+        System.Text.StringBuilder? fallbackYaml = null;
+        var collecting = false;
+        var collectIndent = 0;
+
         foreach (var lineSpan in yamlSpan.EnumerateLines())
         {
             var line = lineSpan.Trim();
+            if (collecting)
+            {
+                if (line.IsEmpty)
+                {
+                    fallbackYaml!.Append('\n'); // 块内空行保留
+                    continue;
+                }
+                if (CountLeadingIndent(lineSpan) > collectIndent)
+                {
+                    fallbackYaml!.Append(lineSpan).Append('\n');
+                    continue;
+                }
+                collecting = false; // 缩进回到外层：本行按正常逻辑继续
+            }
+
             if (line.IsEmpty)
             {
                 continue;
@@ -117,10 +139,19 @@ public sealed partial class FrontMatterParser
             var key = line[..colon].Trim();
             var value = line[(colon + 1)..].Trim();
 
-            // key 形态与白名单：未知键（自定义 params）不丢即回退
-            if (key.Length == 0 || !IsSimpleKey(key) || !SimpleScalarKeys.Contains(key.ToString()))
+            // key 形态与白名单：未知键（自定义 params）收集为 YAML 片段
+            //（B5.1——片段只付小规模 VYaml 解析，已知键仍走快速路径）
+            if (key.Length == 0)
             {
-                return false;
+                return false; // 无键行（列表项等）：非简单形态，整体回退
+            }
+            if (!IsSimpleKey(key) || !SimpleScalarKeys.Contains(key.ToString()))
+            {
+                collecting = true;
+                collectIndent = CountLeadingIndent(lineSpan);
+                fallbackYaml ??= new System.Text.StringBuilder();
+                fallbackYaml.Append(lineSpan).Append('\n');
+                continue;
             }
 
             // 空值 → 键不入字典（下游 GetDict 对缺键与 null 同为 null，语义等价）
@@ -176,6 +207,27 @@ public sealed partial class FrontMatterParser
             dict[key.ToString()] = value.ToString();
         }
 
+        // B5.1：片段交给 VYaml 解析后合并。片段非法 YAML 时返回 false，
+        // 由完整解析器给出带位置的精确错误（不静默丢键）
+        if (fallbackYaml is not null)
+        {
+            try
+            {
+                var fragment = SharedYaml.DeserializeDictionary(fallbackYaml.ToString());
+                if (fragment is not null)
+                {
+                    foreach (var (key, value) in fragment)
+                    {
+                        dict[key] = value;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is VYaml.YamlException or InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
         if (dict.Count == 0)
         {
             return false;
@@ -183,6 +235,17 @@ public sealed partial class FrontMatterParser
 
         frontMatter = ConvertDictToFrontMatter(dict, FrontMatterFormat.Yaml, siteTimeZone);
         return true;
+    }
+
+    /// <summary>行首缩进宽度（空格与制表符按 1 计；B5.1 片段收集用）</summary>
+    private static int CountLeadingIndent(ReadOnlySpan<char> line)
+    {
+        var i = 0;
+        while (i < line.Length && line[i] is ' ' or '\t')
+        {
+            i++;
+        }
+        return i;
     }
 
     /// <summary>key 形态：字母开头的字母/数字/连字符/下划线</summary>

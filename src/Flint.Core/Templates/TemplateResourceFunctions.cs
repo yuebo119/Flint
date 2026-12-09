@@ -288,14 +288,12 @@ public sealed partial class BuiltinTemplateFunctions
     /// 现在随本实例（每渲染器一个）持有
     /// </summary>
     private Action<ScriptObject, TemplateResource>? _attachImageOps;
-    private readonly List<TemplateResource> _generated = [];
-
-    // _generated 的写入发生在**并行渲染**期间（各页的模板函数各自 Track 产物），
-    // 而 List 非线程安全——并发 RemoveAll/Add 会抛 "Operations that change
-    // non-concurrent collections must have exclusive access"（DoIt 主题 22 处实测，
-    // 触发点：plugin/fontawesome.html 生成资源）。加锁保护写入；
-    // 读取（GeneratedResources）在渲染完成后单线程进行，无需锁
-    private readonly Lock _generatedGate = new();
+    // 产物收集队列（B4.4 并发化）：原实现 List + 全局 Lock + O(n) RemoveAll 去重，
+    // 并行渲染在单锁上串行且 3k 产物站点约 4.5M 次字符串比较。
+    // 改 ConcurrentDictionary 按 RelPermalink 覆盖写：同路径后写胜（与 RemoveAll+Add
+    // 语义一致），无锁、无去重扫描
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TemplateResource> _generated =
+        new(StringComparer.Ordinal);
 
     // fileExists 结果缓存（构建级）：主题守卫 partial 每页重放同一常量路径探测
     //（fixit 单构建 1865 次实测，地毯审计 #6）。构建入口（InvalidateMtimeCache）
@@ -315,19 +313,14 @@ public sealed partial class BuiltinTemplateFunctions
     }
 
     /// <summary>本实例产生的模板资源产物（Concat/FromString 结果），供输出阶段落盘</summary>
-    public IReadOnlyList<TemplateResource> GeneratedResources => _generated;
+    public IReadOnlyList<TemplateResource> GeneratedResources =>
+        _generated.IsEmpty ? [] : _generated.Values.ToArray();
 
     /// <summary>
     /// 按构建边界清空产物收集队列。输出阶段取走产物后不清的话，serve 长驻进程里
     /// 上一轮删掉的资源会一直重写，队列随编辑无限增长（Fluid 侧有同口径清理）
     /// </summary>
-    internal void ClearGeneratedResources()
-    {
-        lock (_generatedGate)
-        {
-            _generated.Clear();
-        }
-    }
+    internal void ClearGeneratedResources() => _generated.Clear();
 
     /// <summary>
     /// 为命名空间对象补小写/下划线形态键（Scriban 成员查找大小写敏感）。
@@ -4146,11 +4139,8 @@ public sealed partial class BuiltinTemplateFunctions
         {
             return;
         }
-        lock (_generatedGate)
-        {
-            _generated.RemoveAll(x => x.RelPermalink == r.RelPermalink);
-            _generated.Add(r);
-        }
+        // 覆盖写：同 RelPermalink 后登记胜（原 RemoveAll+Add 语义）
+        _generated[r.RelPermalink] = r;
     }
 
     private TemplateResource? ToResource(object? value) => TemplateResourceScribanAdapter.FromScriptObject(value);

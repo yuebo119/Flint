@@ -987,6 +987,14 @@ public sealed partial class SiteBuilder
     {
         var mergedParams = new Dictionary<string, object>(StringComparer.Ordinal);
         var dataChain = new List<FrontMatter>();
+
+        // 无 cascade 的站点（绝大多数）：每页的 Split 与祖先链拼接全是白工
+        //（B5.4 早退——万页站点省 1 万次 Split 与约 3 万次字符串拼接）
+        if (cascades.Count == 0)
+        {
+            return (mergedParams, dataChain);
+        }
+
         var segments = key.Split('/', StringSplitOptions.RemoveEmptyEntries);
         var current = "";
         foreach (var segment in segments) // 逐级祖先："" → /a → /a/b（不含 key 自身）

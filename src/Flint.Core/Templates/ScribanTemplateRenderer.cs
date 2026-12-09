@@ -385,10 +385,16 @@ public sealed partial class ScribanTemplateRenderer : ITemplateRenderer, IShortc
                 parsed.Messages.Select(m => m.ToString()).ToList());
         }
 
+        // B4.6：只有**重载**（缓存中已存在且 mtime stale）才失效 partialCached 结果；
+        // 首次载入新模板不构成既有 partial 结果的输入变化。原实现每次载入都清，
+        // 首轮并行渲染按页反复丢弃重算
+        var reloaded = _templateCache.ContainsKey(templateName);
         _templateCache[templateName] = new CachedTemplate(parsed, templatePath, mtimeUtc);
-        // 模板重载说明磁盘模板可能变化，partialCached 结果缓存必须失效
-        _partialResultCache.Clear();
-        _storeUseCache.Clear();
+        if (reloaded)
+        {
+            _partialResultCache.Clear();
+            _storeUseCache.Clear();
+        }
         return parsed;
     }
 
@@ -2039,11 +2045,14 @@ public sealed partial class ScribanTemplateRenderer : ITemplateRenderer, IShortc
                 parsed.Messages.Select(m => m.ToString()).ToList());
         }
 
+        // B4.6：同同步路径——仅重载失效（原实现把"首次载入"也当变化，
+        // 首轮并行渲染反复丢弃已算出的 partialCached 结果）
+        var reloaded = _templateCache.ContainsKey(templateName);
         _templateCache[templateName] = new CachedTemplate(parsed, templatePath, mtimeUtc);
-        // 模板文件被重载（mtime stale 或首次载入）说明磁盘模板可能已变化，
-        // partialCached 结果缓存必须失效——否则 Serve 长驻渲染下改 partial 源文件
-        // 后页面仍渲染旧输出（缓存条目按渲染器生命周期存活，无 mtime 检测）
-        _partialResultCache.Clear();
+        if (reloaded)
+        {
+            _partialResultCache.Clear();
+        }
         return parsed;
     }
 

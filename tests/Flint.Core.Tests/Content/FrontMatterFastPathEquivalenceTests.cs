@@ -33,6 +33,36 @@ public sealed class FrontMatterFastPathEquivalenceTests
         yield return new object?[] { "type: post\ntitle: Typed" };
     }
 
+    public static System.Collections.Generic.IEnumerable<object?[]> CustomParamsSamples()
+    {
+        // B5.1：含自定义 params 的样本走"快速路径 + 片段合并"而非整段回退，
+        // 产物必须与完整解析器逐字段一致（含 Params 字典）
+        yield return new object?[] { "title: T\nauthor2: 张三" };
+        yield return new object?[] { "title: T\ncustom:\n  a: 1\n  b: [x, y]" };
+        yield return new object?[] { "title: T\nnested:\n  inner:\n    deep: true\ndraft: false" };
+        yield return new object?[] { "title: T\nblogdown:\n  publishDate: 2026-01-01\n  serve_site: false" };
+        yield return new object?[] { "date: 2026-01-01\nweight: 5\nseo:\n  title: X" };
+    }
+
+    [Theory]
+    [MemberData(nameof(CustomParamsSamples))]
+    public void 自定义Params片段化后与完整解析器一致(string yaml)
+    {
+        var wrapped = "---\n" + yaml + "\n---";
+        _parser.TryParse(wrapped.AsSpan(), out var fast, out _, null)
+            .Should().BeTrue("含自定义键的样本应走快速路径 + 片段合并");
+        var full = FrontMatterParserTestHelper.ParseViaYamlEngine(yaml);
+
+        fast!.Title.Should().Be(full.Title);
+        fast.Weight.Should().Be(full.Weight);
+        fast.Draft.Should().Be(full.Draft);
+        fast.Date.Should().Be(full.Date);
+
+        var fastJson = System.Text.Json.JsonSerializer.Serialize(fast.Params);
+        var fullJson = System.Text.Json.JsonSerializer.Serialize(full.Params);
+        fastJson.Should().Be(fullJson, "自定义 params 不得丢失或变形");
+    }
+
     [Theory]
     [MemberData(nameof(SimpleSamples))]
     public void FastPath_与完整解析器_产物必须逐字段一致(string yaml)
