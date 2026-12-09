@@ -706,6 +706,10 @@ public sealed class PageContext
             ReadingTime = ReadingTime,
             Description = Description,
             Summary = Summary,
+            // B1.1（D04 修复）：分页克隆曾漏拷这两个字段——第 2 页起
+            // .IsTranslated 恒 false、语言切换链接消失、.Params.summary 回落为空
+            ExplicitSummary = ExplicitSummary,
+            Translations = Translations,
             PrevPage = PrevPage,
             NextPage = NextPage,
             Type = Type,
