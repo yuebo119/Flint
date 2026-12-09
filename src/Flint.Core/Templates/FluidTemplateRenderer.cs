@@ -53,6 +53,13 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
     // 每渲染上下文（实例字段是来源，见 CreateFluidContext）
     private readonly ITemplateResourceProvider? _resources;
     private readonly ConcurrentDictionary<string, CachedTemplate> _templateCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 页面模板路径解析缓存（B4.2 TemplatePlanIndex）：query 五元组 → 物理路径
+    /// （含 null 负缓存）。每页的候选链从 Router 的 2~3 次降为 1 次；构建入口
+    /// InvalidateMtimeCache 清空（模板增删/变化后重新探测）
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<PageTemplateQuery, string?> _pagePathCache = new();
     private readonly ConcurrentDictionary<string, IReadOnlyList<string>> _dependencyCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly TimeProvider _timeProvider;
 
@@ -266,7 +273,7 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
         FlintTemplateContext context,
         CancellationToken cancellationToken = default)
     {
-        var path = ResolvePageTemplatePath(query);
+        var path = ResolvePageTemplatePathCached(query);
         if (path is null)
         {
             // 内置兜底（对齐 Hugo embedded templates）：kind → 内置模板名。
@@ -294,7 +301,7 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
     }
 
     /// <summary>页面感知的物理模板存在性（不含内置兜底）</summary>
-    public bool PageTemplateExists(PageTemplateQuery query) => ResolvePageTemplatePath(query) is not null;
+    public bool PageTemplateExists(PageTemplateQuery query) => ResolvePageTemplatePathCached(query) is not null;
 
     /// <summary>
     /// 站点是否持有任一 <c>.liquid</c> 物理模板（Fluid 原生站点判定）。
@@ -321,6 +328,21 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
         IsHtmlOutputFormat(query.OutputFormat) &&
         _builtins is not null &&
         _builtins.TryGetTemplate(builtinName, out _);
+
+    /// <summary>缓存版页面模板路径解析（含负缓存；构建级有效）</summary>
+    private string? ResolvePageTemplatePathCached(PageTemplateQuery query)
+    {
+        if (_pagePathCache.TryGetValue(query, out var cached))
+        {
+            return cached;
+        }
+        var path = ResolvePageTemplatePath(query);
+        if (_pagePathCache.Count < 8192)
+        {
+            _pagePathCache[query] = path;
+        }
+        return path;
+    }
 
     private string? ResolvePageTemplatePath(PageTemplateQuery query) =>
         _lookup.ResolveLayered(PageTemplateCandidates.Build(query));
@@ -930,6 +952,7 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
     /// <inheritdoc />
     public void InvalidateMtimeCache()
     {
+        _pagePathCache.Clear();
         _mtimeCache.Clear();
         _lookup.Invalidate();
         // include 路径/文本缓存随构建边界失效（构建内模板文件集不变是缓存

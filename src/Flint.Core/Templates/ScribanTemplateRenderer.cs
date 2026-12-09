@@ -26,6 +26,13 @@ public sealed partial class ScribanTemplateRenderer : ITemplateRenderer, IShortc
     // 主题布局回退目录（Hugo overlayfs 语义：站点 layouts 优先，主题按序回退）
     private readonly string[] _themeTemplatePaths;
     private readonly ConcurrentDictionary<string, CachedTemplate> _templateCache = new();
+
+    /// <summary>
+    /// 页面模板路径解析缓存（B4.2 TemplatePlanIndex）：query 五元组 → 物理路径
+    /// （含 null 负缓存）。每页的候选链从 Router 的 2~3 次降为 1 次；构建入口
+    /// InvalidateMtimeCache 清空（模板增删/变化后重新探测）
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<PageTemplateQuery, string?> _pagePathCache = new();
     private readonly ConcurrentDictionary<string, IReadOnlyList<string>> _dependencyCache = new();
     private readonly BuiltinTemplateFunctions _builtinFunctions;
     private readonly ITemplateLoader _templateLoader;
@@ -289,7 +296,7 @@ public sealed partial class ScribanTemplateRenderer : ITemplateRenderer, IShortc
         FlintTemplateContext context,
         CancellationToken cancellationToken = default)
     {
-        var path = ResolvePageTemplatePath(query);
+        var path = ResolvePageTemplatePathCached(query);
         if (path is null)
         {
             // 内置兜底（对齐 Hugo embedded templates）：kind → 内置模板名。
@@ -399,7 +406,22 @@ public sealed partial class ScribanTemplateRenderer : ITemplateRenderer, IShortc
     }
 
     /// <summary>页面感知的物理模板存在性（不含内置兜底）</summary>
-    public bool PageTemplateExists(PageTemplateQuery query) => ResolvePageTemplatePath(query) is not null;
+    public bool PageTemplateExists(PageTemplateQuery query) => ResolvePageTemplatePathCached(query) is not null;
+
+    /// <summary>缓存版页面模板路径解析（含负缓存；构建级有效）</summary>
+    private string? ResolvePageTemplatePathCached(PageTemplateQuery query)
+    {
+        if (_pagePathCache.TryGetValue(query, out var cached))
+        {
+            return cached;
+        }
+        var path = ResolvePageTemplatePath(query);
+        if (_pagePathCache.Count < 8192)
+        {
+            _pagePathCache[query] = path;
+        }
+        return path;
+    }
 
     private string? ResolvePageTemplatePath(PageTemplateQuery query)
     {
@@ -2133,6 +2155,7 @@ public sealed partial class ScribanTemplateRenderer : ITemplateRenderer, IShortc
     /// </summary>
     public void InvalidateMtimeCache()
     {
+        _pagePathCache.Clear();
         _mtimeCache.Clear();
         _lookup?.Invalidate();
         // 路径解析缓存（含负缓存）随构建边界失效：构建间模板可能增删改名
