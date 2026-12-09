@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using Flint.Core.Abstractions;
 using Flint.Core.Configuration;
+using Flint.Core.Content;
 using Flint.Core.IO;
 using Flint.Core.Models;
 using Flint.Core.Templates;
@@ -25,6 +26,32 @@ public sealed partial class SiteBuilder
         IReadOnlyList<string> changedFiles,
         CancellationToken cancellationToken = default)
     {
+        // 缓存目录内的变更不是站点输入（构建自身写 blob 触发的事件）：watcher
+        // 已排除（D41），此为第二道防线——即便事件漏进来也不会被当资产发布
+        if (!string.IsNullOrEmpty(options.CachePath))
+        {
+            var cachePrefix = Path.GetFullPath(options.CachePath)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            changedFiles = changedFiles
+                .Where(f => !Path.GetFullPath(f).StartsWith(cachePrefix, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (changedFiles.Count == 0)
+            {
+                return new BuildResult
+                {
+                    Success = true,
+                    PagesBuilt = 0,
+                    AssetsProcessed = 0,
+                    Duration = TimeSpan.Zero,
+                    MemoryUsed = GC.GetTotalMemory(false),
+                    Errors = [],
+                    Warnings = [],
+                    OutputPath = options.OutputPath
+                };
+            }
+        }
+
         // 增量构建：只处理变化的文件
         var stopwatch = Stopwatch.StartNew();
         var errors = new ConcurrentBag<BuildError>();
@@ -39,6 +66,7 @@ public sealed partial class SiteBuilder
         // 同 BuildAsync：taxonomy/term feed 上下文按构建重置，避免跨构建累积
         TaxonomyFeedContexts.Clear();
         InitOutputCache(options);
+        InitAssetIndex(options);
 
         // 构建边界：同 BuildAsync，增量同样必须看到模板的最新状态
         //（"改模板后立即增量"是测试锁定的高频真实场景）
@@ -108,7 +136,11 @@ public sealed partial class SiteBuilder
 
             var assetChanges = affectedFiles
                 .Where(f => !f.EndsWith(".md", StringComparison.OrdinalIgnoreCase) &&
-                            !templateChanges.Contains(f, StringComparer.OrdinalIgnoreCase))
+                            !templateChanges.Contains(f, StringComparer.OrdinalIgnoreCase) &&
+                            // 全局 identity 路径（config/i18n/data/archetypes 与主题同名目录）
+                            // 走全量装配，绝不作为资源拷贝进输出根（D02 双保险：即使将来
+                            // forcesFullAssemble 判定被绕过，这里也不会把配置与翻译发布出去）
+                            !IsGlobalIdentityPath(f, options.SourcePath))
                 .ToList();
             Phase("1.配置+变更分类");
 
@@ -373,6 +405,47 @@ public sealed partial class SiteBuilder
                 {
                     // FileInfo 构造即完成一次 stat（与全量路径 T4.6 同法）
                     var info = new FileInfo(assetPath);
+
+                    // 资产索引命中（B2.2/B2.7）：源与产物均未变化 → 零 IO
+                    if (TryReuseAssetFromIndex(assetPath, info, options.OutputPath, out _))
+                    {
+                        continue;
+                    }
+
+                    // static 直通（B1.6，与全量路径同语义）：static/ 原样拷贝，
+                    // 不进处理管线、不生成指纹名；build.optimizeStaticImages=true 恢复旧行为
+                    if (!options.OptimizeStaticImages &&
+                        TryGetStaticOutputRelative(assetPath, options.SourcePath, config, out var staticRelative))
+                    {
+                        var staticOutput = Path.Combine(
+                            options.OutputPath, staticRelative.Replace('/', Path.DirectorySeparatorChar));
+                        var staticGuardRoot = Path.GetFullPath(options.OutputPath) + Path.DirectorySeparatorChar;
+                        if (!Path.GetFullPath(staticOutput).StartsWith(staticGuardRoot, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+                        var staticDir = Path.GetDirectoryName(staticOutput);
+                        if (!string.IsNullOrEmpty(staticDir))
+                        {
+                            Directory.CreateDirectory(staticDir);
+                        }
+                        var staticBytes = await File.ReadAllBytesAsync(assetPath, cancellationToken);
+                        await WriteBytesWithRetryAsync(staticOutput, staticBytes, cancellationToken);
+                        RecordAssetSourceInIndex(assetPath, info, new ProcessedAsset
+                        {
+                            OutputPath = staticOutput,
+                            MediaType = GetMediaType(assetPath),
+                            Content = staticBytes,
+                            ContentHash = ContentHasher.ComputeHash(staticBytes),
+                            FingerprintedPath = null,
+                            SourcePath = assetPath,
+                            OriginalSize = staticBytes.Length
+                        }, staticRelative);
+                        UpdateAssetOutputInIndex(assetPath, staticOutput);
+                        assetsProcessed++;
+                        continue;
+                    }
+
                     var asset = new AssetFile
                     {
                         SourcePath = assetPath,
@@ -401,9 +474,15 @@ public sealed partial class SiteBuilder
                     // 与全量路径一致的写入重试：dev server 下文件可能被占用，
                     // 单资产失败不应放大为整个增量失败
                     await WriteBytesWithRetryAsync(outputPath, processed.Content, cancellationToken);
+                    // 索引记录（源 + 产物 mtime/size）：下一轮命中零 IO
+                    RecordAssetSourceInIndex(assetPath, info, processed, processed.OutputPath.TrimStart('/'));
+                    UpdateAssetOutputInIndex(assetPath, outputPath);
 
                     assetsProcessed++;
                 }
+
+                // 增量资产路径的索引收尾（与全量路径 WriteOutputAsync 内的保存同口径）
+                SaveAssetIndex(warnings);
             }
             Phase("5.资产");
             Phase("总计");
@@ -454,6 +533,41 @@ public sealed partial class SiteBuilder
     }
 
     /// <summary>
+    /// static/ 资源判定与输出相对路径（B1.6 增量路径）：站点 static/ 与主题
+    /// static/ 均映射到输出根，相对路径 = static 根之后的部分。非 static 资源返回 false
+    /// </summary>
+    private static bool TryGetStaticOutputRelative(
+        string assetPath, string sourcePath, SiteConfig config, out string outputRelative)
+    {
+        outputRelative = "";
+        var staticDirName = string.IsNullOrEmpty(config.StaticDir) ? "static" : config.StaticDir;
+        var full = Path.GetFullPath(assetPath);
+
+        var siteStatic = Path.GetFullPath(Path.Combine(sourcePath, staticDirName))
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        if (full.StartsWith(siteStatic, StringComparison.OrdinalIgnoreCase))
+        {
+            outputRelative = full[siteStatic.Length..].Replace('\\', '/');
+            return true;
+        }
+
+        foreach (var themeName in config.ThemeNames)
+        {
+            var themeStatic = Path.GetFullPath(Path.Combine(sourcePath, "themes", themeName, staticDirName))
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            if (full.StartsWith(themeStatic, StringComparison.OrdinalIgnoreCase))
+            {
+                outputRelative = full[themeStatic.Length..].Replace('\\', '/');
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// 全局 identity 判定：config 文件（flint./config./hugo. 前缀）与
     /// data/、archetypes/ 目录的变化影响面广（配置重载/全站数据/原型模板），
     /// 增量路径收到这类路径时丢弃缓存树走全量装配
@@ -497,11 +611,19 @@ public sealed partial class SiteBuilder
             return string.Equals(assetDirName, "shortcodes", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(assetDirName, "data", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(assetDirName, "_markup", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(assetDirName, "archetypes", StringComparison.OrdinalIgnoreCase);
+                || string.Equals(assetDirName, "archetypes", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(assetDirName, "i18n", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(assetDirName, "config", StringComparison.OrdinalIgnoreCase);
         }
 
+        // config/ 目录式配置与 i18n/ 翻译表：两者都是全站输入（配置重载/翻译生效），
+        // 且**绝不能被当作资源写进输出根**——此前只认顶层 flint./config./hugo. 前缀，
+        // config/_default/params.toml 与 i18n/*.yaml 落入 assetChanges 被原样发布到
+        // public/ 下（D02 数据外泄），且变更不使配置与翻译生效
         return string.Equals(segments[0], "data", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(segments[0], "archetypes", StringComparison.OrdinalIgnoreCase);
+            || string.Equals(segments[0], "archetypes", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(segments[0], "config", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(segments[0], "i18n", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

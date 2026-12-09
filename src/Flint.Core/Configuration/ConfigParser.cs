@@ -270,6 +270,14 @@ public static partial class ConfigParser
             Module = ParseDictModule(dict),
             Security = ParseDictSecurity(dict),
             Caches = ParseDictCaches(dict),
+            // 构建缓存开关（Flint 扩展，2026-12-09）：[build] cache = false 关闭
+            // 持久内容缓存与输出写盘跳过；顶层 cache 键同义（兼容简写）
+            BuildCache = GetBuildBool(dict, "cache") ?? GetDictBool(dict, "cache") ?? true,
+            // static 图片处理开关（Flint 扩展，默认 false = 原样拷贝，对齐 Hugo）
+            OptimizeStaticImages = GetBuildBool(dict, "optimizeStaticImages")
+                ?? GetBuildBool(dict, "optimizestaticimages")
+                ?? GetDictBool(dict, "optimizeStaticImages")
+                ?? false,
             Author = ParseDictAuthor(dict)
         };
     }
@@ -311,6 +319,10 @@ public static partial class ConfigParser
     /// <summary>读取 [build] 表内的字符串键（旧脚手架把 publishDir 放在该表下）</summary>
     private static string? GetBuildString(Dictionary<string, object> dict, string key) =>
         GetDictObject(dict, "build") is { } build ? GetDictString(build, key) : null;
+
+    /// <summary>读取 [build] 表内的布尔键</summary>
+    private static bool? GetBuildBool(Dictionary<string, object> dict, string key) =>
+        GetDictObject(dict, "build") is { } build ? GetDictBool(build, key) : null;
 
     private static Dictionary<string, object>? GetDictObject(Dictionary<string, object> dict, string key)
     {

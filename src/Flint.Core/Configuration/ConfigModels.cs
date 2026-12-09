@@ -149,6 +149,18 @@ public sealed class SiteConfig
     public CacheConfig Caches { get; init; } = new();
 
     /// <summary>
+    /// 构建缓存开关（Flint 扩展，2026-12-09 默认开启）：<c>[build] cache = false</c>
+    /// 关闭持久内容缓存与输出写盘跳过（内容 blob、output.blob 全部不读写）
+    /// </summary>
+    public bool BuildCache { get; init; } = true;
+
+    /// <summary>
+    /// static/ 图片处理开关（Flint 扩展，默认 <c>false</c>）：static 默认原样拷贝
+    /// （对齐 Hugo）；<c>[build] optimizeStaticImages = true</c> 恢复"解码重编码"旧行为
+    /// </summary>
+    public bool OptimizeStaticImages { get; init; }
+
+    /// <summary>
     /// 是否启用 Git 信息（Hugo <c>enableGitInfo</c>）：启用后页面可用 <c>:git</c> 特殊日期源
     /// </summary>
     public bool EnableGitInfo { get; init; }

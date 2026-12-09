@@ -161,7 +161,8 @@ public sealed class DevServer : IDevServer, IDisposable
             Parallelism = Environment.ProcessorCount,
             PreloadedConfig = options.PreloadedConfig,
             // serve --cache：首次全量构建的扫描段走持久缓存（大语料省秒级）
-            CachePath = options.CachePath
+            CachePath = options.CachePath,
+            OptimizeStaticImages = options.OptimizeStaticImages
         };
 
         var result = await _siteBuilder.BuildAsync(buildOptions, cancellationToken);
@@ -188,6 +189,13 @@ public sealed class DevServer : IDevServer, IDisposable
                 var outputRoot = Path.GetFullPath(options.OutputPath)
                     .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
                     + Path.DirectorySeparatorChar;
+                // 缓存目录同样排除（D41）：默认开启持久缓存后，每次构建写
+                // content.blob/output.blob 会再次触发监视，形成构建反馈循环
+                var cacheRoot = string.IsNullOrEmpty(options.CachePath)
+                    ? null
+                    : Path.GetFullPath(options.CachePath)
+                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                        + Path.DirectorySeparatorChar;
                 // mass edit 防护（对齐 Hugo Batcher 思路）：短窗口内事件数超阈值（git checkout/
                 // 切分支/批量保存）→ 停止逐事件增量，改为 2 秒节流的全量重建
                 var recentEvents = new Queue<DateTimeOffset>();
@@ -201,6 +209,10 @@ public sealed class DevServer : IDevServer, IDisposable
                     // 排除输出目录内的事件：初始/增量构建写入 public/** 会再次触发监视，
                     // 形成构建反馈循环
                     if (evt.Path.StartsWith(outputRoot, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    // 缓存目录同理（content.blob/output.blob 写盘不构成站点变更）
+                    if (cacheRoot is not null &&
+                        evt.Path.StartsWith(cacheRoot, StringComparison.OrdinalIgnoreCase))
                         continue;
 
                     // 10 秒滑动窗口事件计数
@@ -279,7 +291,8 @@ public sealed class DevServer : IDevServer, IDisposable
                 PreferredUrls = options.FastRenderMode ? _recentUrls.Snapshot() : null,
                 // serve --cache：模板变化/mass edit 触发的全量重建同样走持久缓存
                 // （内容未变时全命中零写盘；增量路径不扫描，此键无副作用）
-                CachePath = options.CachePath
+                CachePath = options.CachePath,
+                OptimizeStaticImages = options.OptimizeStaticImages
             };
 
             // 模板/配置/数据文件变化影响全站（首页、分类页等非内容页面也依赖它们），走全量重建；
@@ -377,8 +390,13 @@ public sealed class DevServer : IDevServer, IDisposable
         }
 
         // layouts 目录不再全量（T4.2）：模板变化由依赖图反查受影响页 + section/home/分类页
-        // 重渲染覆盖（IncrementalBuildAsync）；data/archetypes 变化影响面广，维持全量
-        return segments[0] is "data" or "archetypes";
+        // 重渲染覆盖（IncrementalBuildAsync）；data/archetypes/config/i18n 变化影响面广，
+        // 维持全量。config/ 目录式配置与 i18n/ 翻译表是增量路径的全局 identity（D02 同步，
+        // 两处判定必须同源，否则改了配置不生效或翻译表被当资源发布）
+        return string.Equals(segments[0], "data", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(segments[0], "archetypes", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(segments[0], "config", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(segments[0], "i18n", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task StartKestrelServerAsync(DevServerOptions options, int port, CancellationToken cancellationToken)

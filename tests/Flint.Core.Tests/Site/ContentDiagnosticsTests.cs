@@ -126,7 +126,7 @@ public sealed class ContentDiagnosticsTests
     [InlineData("data/menu.toml", true)]
     [InlineData("archetypes/default.md", true)]
     [InlineData("Flint.toml", true)]
-    [InlineData("config/_default/hugo.toml", false)]              // 目录式配置由单独路径处理
+    [InlineData("config/_default/hugo.toml", true)]               // 目录式配置是全站输入（D02：此前误锁为 false）
     [InlineData("layouts/_default/single.html", false)]           // 普通模板走依赖图反查
     [InlineData("content/posts/a.md", false)]
     public void 监听变更全局性判定(string relativePath, bool expected)

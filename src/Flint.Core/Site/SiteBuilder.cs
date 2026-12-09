@@ -121,6 +121,7 @@ public sealed partial class SiteBuilder : ISiteBuilder
         // 已删除词条的 index.xml 会一直重写、列表随编辑无限增长
         TaxonomyFeedContexts.Clear();
         InitOutputCache(options);
+        InitAssetIndex(options);
 
         // 阶段计时诊断（热点画像/优化验证基建）：FLINT_TRACE_PHASES=1 时向 stderr
         // 输出各阶段耗时；默认关闭，仅一个 bool 判断的开销

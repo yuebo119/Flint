@@ -27,7 +27,7 @@ internal static class ServeHandler
         bool drafts,
         string source,
         bool verbose,
-        bool cache,
+        bool noCache,
         string host = "localhost")
     {
         var sourcePath = Path.GetFullPath(source);
@@ -152,8 +152,12 @@ internal static class ServeHandler
                 IncludeFuture = true,
                 Verbose = verbose,
                 PreloadedConfig = config,
-                // serve --cache：持久内容缓存目录（源侧，与 build --cache 同址）
-                CachePath = cache ? Path.Combine(sourcePath, ".flint-cache") : null
+                // 持久缓存默认开启（与 build 同址同口径）；--no-cache 或
+                // build.cache=false 关闭
+                CachePath = noCache || !config.BuildCache
+                    ? null
+                    : Path.Combine(sourcePath, ".flint-cache"),
+                OptimizeStaticImages = config.OptimizeStaticImages
             };
 
             // 设置取消处理

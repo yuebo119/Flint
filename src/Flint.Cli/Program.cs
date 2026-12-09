@@ -127,9 +127,16 @@ internal static class Program
         };
         var sourceOpt = new Option<string>("--source", "-s") { Description = "源目录", DefaultValueFactory = _ => "." };
         var cleanOpt = new Option<bool>("--clean") { Description = "构建前清理输出目录" };
+        // 持久缓存 2026-12-09 起默认开启（内容 blob + 输出写盘跳过）：
+        // --cache 作为历史开关保留（语义等同默认），--no-cache 显式关闭，
+        // 配置 build.cache=false 同样关闭（BuildHandler 内判定）
         var cacheOpt = new Option<bool>("--cache")
         {
-            Description = "启用持久内容缓存（源目录 .flint-cache/，跳过未变化文件的读盘重解析；默认关闭）"
+            Description = "启用持久缓存（默认已开启；保留以兼容旧脚本）"
+        };
+        var noCacheOpt = new Option<bool>("--no-cache")
+        {
+            Description = "禁用持久缓存（内容 blob 缓存与输出写盘跳过）"
         };
 
         cmd.Options.Add(minifyOpt);
@@ -139,6 +146,7 @@ internal static class Program
         cmd.Options.Add(sourceOpt);
         cmd.Options.Add(cleanOpt);
         cmd.Options.Add(cacheOpt);
+        cmd.Options.Add(noCacheOpt);
         var missingLayoutOpt = new Option<string>("--missing-layout")
         {
             Description = "缺失模板的处理: error（构建失败，默认）或 skip（跳过该页继续）",
@@ -155,9 +163,9 @@ internal static class Program
             var output = ctx.GetValue(outputOpt);
             var source = ctx.GetValue(sourceOpt);
             var clean = ctx.GetValue(cleanOpt);
-            var cache = ctx.GetValue(cacheOpt);
+            var noCache = ctx.GetValue(noCacheOpt);
             var verbose = ctx.GetValue(verboseOption);
-            return await BuildHandler.ExecuteAsync(minify, drafts, future, output, source!, clean, cache, verbose, missingLayout, token);
+            return await BuildHandler.ExecuteAsync(minify, drafts, future, output, source!, clean, noCache, verbose, missingLayout, token);
         });
 
         rootCommand.Subcommands.Add(cmd);
@@ -173,9 +181,14 @@ internal static class Program
         var liveReloadOpt = new Option<bool>("--livereload", "-l") { Description = "启用热重载", DefaultValueFactory = _ => true };
         var draftsOpt = new Option<bool>("--drafts", "-D") { Description = "包含草稿内容", DefaultValueFactory = _ => true };
         var sourceOpt = new Option<string>("--source", "-s") { Description = "源目录", DefaultValueFactory = _ => "." };
+        // serve 与 build 同口径：持久缓存默认开启，--no-cache 显式关闭
         var cacheOpt = new Option<bool>("--cache")
         {
-            Description = "启用持久内容缓存（源目录 .flint-cache/，首次全量构建跳过未变化文件的读盘）"
+            Description = "启用持久缓存（默认已开启；保留以兼容旧脚本）"
+        };
+        var noCacheOpt = new Option<bool>("--no-cache")
+        {
+            Description = "禁用持久缓存（内容 blob 缓存与输出写盘跳过）"
         };
 
         cmd.Options.Add(portOpt);
@@ -185,6 +198,7 @@ internal static class Program
         cmd.Options.Add(draftsOpt);
         cmd.Options.Add(sourceOpt);
         cmd.Options.Add(cacheOpt);
+        cmd.Options.Add(noCacheOpt);
 
         cmd.SetAction(async (ctx, token) =>
         {
@@ -194,9 +208,9 @@ internal static class Program
             var liveReload = ctx.GetValue(liveReloadOpt);
             var drafts = ctx.GetValue(draftsOpt);
             var source = ctx.GetValue(sourceOpt);
-            var cache = ctx.GetValue(cacheOpt);
+            var noCache = ctx.GetValue(noCacheOpt);
             var verbose = ctx.GetValue(verboseOption);
-            return await ServeHandler.ExecuteAsync(port, open, liveReload, drafts, source!, verbose, cache, host!);
+            return await ServeHandler.ExecuteAsync(port, open, liveReload, drafts, source!, verbose, noCache, host!);
         });
 
         rootCommand.Subcommands.Add(cmd);

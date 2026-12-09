@@ -30,7 +30,11 @@ namespace Flint.Core.Content;
 public sealed class ContentCacheStore
 {
     /// <summary>blob 魔数（版本号随格式演进，不匹配即视为无缓存）</summary>
-    private static readonly byte[] Magic = Encoding.ASCII.GetBytes("FLCONT1\n");
+    private const string DefaultMagicText = "FLCONT1\n";
+
+    /// <summary>本实例使用的魔数：内容 blob 与输出索引 blob 用不同魔数，
+    /// 保证两种缓存文件互不误读（B3.2 格式版本隔离）</summary>
+    private readonly byte[] _magic;
 
     private readonly Dictionary<string, CacheEntry> _entries = new(StringComparer.Ordinal);
 
@@ -38,6 +42,14 @@ public sealed class ContentCacheStore
     private byte[] _buffer = [];
 
     private sealed record CacheEntry(long MtimeTicks, int Size, int Offset, int Length);
+
+    /// <summary>
+    /// 创建空缓存（无参 = 内容 blob 魔数；输出索引传入独立魔数）
+    /// </summary>
+    public ContentCacheStore(string? magic = null)
+    {
+        _magic = Encoding.ASCII.GetBytes(magic ?? DefaultMagicText);
+    }
 
     /// <summary>加载的条目数（诊断/测试用）</summary>
     public int Count => _entries.Count;
@@ -52,9 +64,9 @@ public sealed class ContentCacheStore
     /// 从 blob 文件加载缓存；文件不存在/格式不符/损坏时静默返回空缓存
     /// （缓存永远不阻断构建——首次构建、清理后、格式升级均落到这条路径）
     /// </summary>
-    public static ContentCacheStore Load(string blobPath)
+    public static ContentCacheStore Load(string blobPath, string? magic = null)
     {
-        var store = new ContentCacheStore();
+        var store = new ContentCacheStore(magic);
         if (!File.Exists(blobPath))
         {
             return store;
@@ -76,18 +88,18 @@ public sealed class ContentCacheStore
 
     private void Parse(byte[] buffer)
     {
-        if (buffer.Length < Magic.Length + 4)
+        if (buffer.Length < _magic.Length + 4)
         {
             return;
         }
 
         var span = buffer.AsSpan();
-        if (!span[..Magic.Length].SequenceEqual(Magic))
+        if (!span[.._magic.Length].SequenceEqual(_magic))
         {
             return;
         }
 
-        var pos = Magic.Length;
+        var pos = _magic.Length;
         var count = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(pos, 4));
         pos += 4;
 
@@ -187,7 +199,7 @@ public sealed class ContentCacheStore
 
         // 先算总长再一次写入（单次顺序写，避免逐条小写）
         var list = new List<(string RelPath, long MtimeTicks, byte[] PathBytes, ReadOnlyMemory<byte> Content)>();
-        var total = Magic.Length + 4;
+        var total = _magic.Length + 4;
         foreach (var (relPath, mtimeTicks, content) in entries)
         {
             var pathBytes = Encoding.UTF8.GetBytes(relPath);
@@ -197,8 +209,8 @@ public sealed class ContentCacheStore
 
         var buffer = new byte[total];
         var span = buffer.AsSpan();
-        Magic.CopyTo(span);
-        var pos = Magic.Length;
+        _magic.CopyTo(span);
+        var pos = _magic.Length;
         BinaryPrimitives.WriteInt32LittleEndian(span.Slice(pos, 4), list.Count);
         pos += 4;
 

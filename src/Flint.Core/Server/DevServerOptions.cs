@@ -78,4 +78,10 @@ public sealed class DevServerOptions
     /// 路径 + 进程内缓存）。null = 不启用（默认）
     /// </summary>
     public string? CachePath { get; init; }
+
+    /// <summary>
+    /// static/ 图片处理开关（默认 false = 原样拷贝，对齐 Hugo；
+    /// build.optimizeStaticImages = true 恢复旧处理）
+    /// </summary>
+    public bool OptimizeStaticImages { get; init; }
 }
