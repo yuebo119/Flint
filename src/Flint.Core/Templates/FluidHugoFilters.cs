@@ -23,7 +23,7 @@ namespace Flint.Core.Templates;
 /// Hugo 名过滤器注册：text/content/collections/i18n 家族。
 /// 全部为纯函数或经 AmbientValues 取每渲染数据，AOT 安全
 /// </summary>
-internal static class FluidHugoFilters
+internal sealed class FluidHugoFilters
 {
     /// <summary>AmbientValues 键：站点翻译表（i18n 过滤器用）</summary>
     internal const string TranslationsKey = "__flint_fluid_translations";
@@ -36,10 +36,10 @@ internal static class FluidHugoFilters
     /// 键，两参退化为自研相等比较、一参真值过滤静默不过滤（2026-10-22
     /// 修复，FluidHugoWhereTests 锁定两参/一参/三参三形态）
     /// </summary>
-    private static Func<FluidValue, FilterArguments, TemplateContext, ValueTask<FluidValue>>? _builtinWhere;
+    private Func<FluidValue, FilterArguments, TemplateContext, ValueTask<FluidValue>>? _builtinWhere;
 
     /// <summary>注册全部 Hugo 名过滤器（渲染器构造时调用一次）</summary>
-    public static void Register(FilterCollection filters)
+    public void Register(FilterCollection filters)
     {
         var f = filters;
         // ---- where 运算符包装（2026-10-21：Fluid 内置 where 只支持两形态，
@@ -857,7 +857,7 @@ internal static class FluidHugoFilters
     /// where 包装：三参形态（where COLLECTION "member" OP "target"）按 Hugo
     /// 运算符语义求值；两参及以下委托 Fluid 内置 where（2026-10-21）
     /// </summary>
-    private static async ValueTask<FluidValue> Where(FluidValue input, FilterArguments args, TemplateContext ctx)
+    private async ValueTask<FluidValue> Where(FluidValue input, FilterArguments args, TemplateContext ctx)
     {
         // 三参 + 已知运算符 → Hugo 语义
         if (args.Count == 3 && WhereOperators.Contains(ToString(args.At(1), ctx)))

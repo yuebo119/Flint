@@ -1685,7 +1685,7 @@ public sealed partial class BuiltinTemplateFunctions
             {
                 var fingerprinted = resource.WithFingerprint(algorithm);
                 Track(fingerprinted);
-                return fingerprinted.ToScriptObject();
+                return fingerprinted.ToScriptObject(_attachImageOps);
             }
             var path = value?.ToString();
             if (string.IsNullOrEmpty(path))

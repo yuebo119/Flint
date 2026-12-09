@@ -46,13 +46,14 @@ internal static class TemplateResourceScribanAdapter
     }
 
     /// <summary>
-    /// 图像变换成员的注入点（由 <c>BuiltinTemplateFunctions.RegisterResourceFunctions</c>
-    /// 设置）：把 Resize/Fit/Fill/Crop/Process 挂到资源对象自身
+    /// 资源 → 模板对象（数据成员 + 图像变换方法族）。
+    /// <paramref name="attachImageOps"/> 由调用方（BuiltinTemplateFunctions 实例）
+    /// 传入自己的变换成员注入器：D03 修复——原实现是进程级静态槽位，同进程
+    /// 多站点时后构造的渲染器覆盖前者，站点 A 的资源会用站点 B 的 baseUrl/资源根
     /// </summary>
-    internal static Action<ScriptObject, TemplateResource>? AttachImageOps { get; set; }
-
-    /// <summary>资源 → 模板对象（数据成员 + 图像变换方法族）</summary>
-    public static ScriptObject ToScriptObject(this TemplateResource resource)
+    public static ScriptObject ToScriptObject(
+        this TemplateResource resource,
+        Action<ScriptObject, TemplateResource>? attachImageOps = null)
     {
         var data = new ScriptObject();
         if (resource.Fingerprint is not null)
@@ -77,7 +78,7 @@ internal static class TemplateResourceScribanAdapter
             ["source_path"] = resource.SourcePath ?? "",
             ["key"] = resource.RelPermalink, ["Key"] = resource.RelPermalink
         };
-        AttachImageOps?.Invoke(o, resource);
+        attachImageOps?.Invoke(o, resource);
         return o;
     }
 

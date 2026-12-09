@@ -291,7 +291,7 @@ public sealed partial class ModuleManager : IDisposable
         foreach (var dir in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
         {
             var rel = Path.GetRelativePath(source, dir);
-            if (rel.StartsWith(".git", StringComparison.Ordinal))
+            if (IsGitMetadataPath(rel))
             {
                 continue; // 不搬运 git 元数据
             }
@@ -301,13 +301,49 @@ public sealed partial class ModuleManager : IDisposable
         foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
         {
             var rel = Path.GetRelativePath(source, file);
-            if (rel.StartsWith(".git", StringComparison.Ordinal) ||
-                rel.Split(Path.DirectorySeparatorChar).Any(p => p is ".git" or ".gitignore" && p == ".git"))
+            if (IsGitMetadataPath(rel))
             {
                 continue;
             }
             File.Copy(file, Path.Combine(target, rel), overwrite: true);
         }
+    }
+
+    /// <summary>
+    /// 是否为 git 元数据路径（精确段比较）：原实现用 <c>StartsWith(".git")</c>
+    /// 前缀判定，把 <c>.github</c>、<c>.gitignore</c> 等正常文件也当元数据丢弃
+    ///（B0.6 修复）。只跳过路径中真正名为 <c>.git</c> 的目录段
+    /// </summary>
+    private static bool IsGitMetadataPath(string relativePath)
+    {
+        foreach (var segment in relativePath.Split(
+                     Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+        {
+            if (segment.Equals(".git", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 剥离 URL 中的凭据（userinfo，如 <c>https://user:token@host/…</c>）：
+    /// lockfile 是入库存档，不能写入凭据（B0.5）。scp 形式（git@host:repo）的
+    /// 用户名是协议一部分，<see cref="Uri"/> 不识别该形式，原样保留
+    /// </summary>
+    internal static string StripCredentialsFromUrl(string url)
+    {
+        // 只对 http/https 剥离：这两类协议的 userinfo 是凭据；
+        // ssh://git@host/… 的 git@ 是 ssh 用户名（协议一部分），剥离会破坏 URL
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && (uri.Scheme == "http" || uri.Scheme == "https")
+            && !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            var builder = new UriBuilder(uri) { UserName = "", Password = "" };
+            return builder.Uri.ToString();
+        }
+        return url;
     }
 
     public async ValueTask UpdateAsync(string moduleName, string? version = null, CancellationToken cancellationToken = default)
@@ -407,9 +443,41 @@ public sealed partial class ModuleManager : IDisposable
             }
 
             var modulePath = Path.Combine(_modulesPath, moduleName);
-            TryDeleteDirectory(modulePath);
             Directory.CreateDirectory(_modulesPath);
-            CopyDirectory(tempDir, modulePath);
+            // 原子换入（B0.6）：先完整拷贝到 staging，再移动旧目录为 backup、
+            // 换入新目录；换入失败恢复旧版本。原实现"先删后拷"在拷贝失败时
+            // 留下"旧已删新未装"的破坏现场
+            var stagingPath = modulePath + $".new-{Guid.NewGuid():N}";
+            var backupPath = modulePath + $".old-{Guid.NewGuid():N}";
+            try
+            {
+                CopyDirectory(tempDir, stagingPath);
+                var hadOld = Directory.Exists(modulePath);
+                if (hadOld)
+                {
+                    Directory.Move(modulePath, backupPath);
+                }
+                try
+                {
+                    Directory.Move(stagingPath, modulePath);
+                }
+                catch
+                {
+                    if (hadOld && !Directory.Exists(modulePath))
+                    {
+                        Directory.Move(backupPath, modulePath);
+                    }
+                    throw;
+                }
+                if (hadOld)
+                {
+                    TryDeleteDirectory(backupPath);
+                }
+            }
+            finally
+            {
+                TryDeleteDirectory(stagingPath);
+            }
 
             var headSha = "unknown";
             try
@@ -476,7 +544,7 @@ public sealed partial class ModuleManager : IDisposable
                 {
                     Name = descriptor.Name,
                     Version = installedVersion ?? descriptor.Version,
-                    Repository = descriptor.Repository,
+                    Repository = StripCredentialsFromUrl(descriptor.Repository),
                     Description = descriptor.Description,
                     License = descriptor.License,
                     MinVersion = descriptor.MinVersion,
@@ -912,11 +980,12 @@ public sealed partial class ModuleManager : IDisposable
         var moduleEntry = new TomlTable
         {
             ["version"] = installedVersion,
-            ["repository"] = descriptor.Repository,
+            // lockfile 入库存档：repository/source 一律剥离 userinfo 凭据（B0.5）
+            ["repository"] = StripCredentialsFromUrl(descriptor.Repository),
             ["sha256"] = sha256,
             // 安装来源（git URL / owner-repo / local）：update 靠它决定从哪拉取。
             // 不能指望 theme.toml 的 repository 字段——真实主题常留空
-            ["source"] = source
+            ["source"] = StripCredentialsFromUrl(source)
         };
         lockData[lockKey] = moduleEntry;
 

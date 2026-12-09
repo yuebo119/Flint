@@ -470,28 +470,22 @@ public sealed partial class SiteBuilder
         // 分批并行会让读取先于写入 → "$pages.Prev for a null object"
         foreach (var homePage in renderTargets.Where(p => p.Kind == "home"))
         {
-            await RenderBatchAsync([homePage], cancellationToken).ConfigureAwait(false);
+            await RenderOneAsync(homePage, cancellationToken).ConfigureAwait(false);
         }
 
-        // 每批处理多个页面，共享模板查找开销
-        const int batchSize = 20;
-        var batches = renderTargets.Where(p => p.Kind != "home").Chunk(batchSize).ToArray();
-
+        // B4.1（2026-12-09）：逐页并行（原 Chunk(20) 批内串行——长尾页拖住
+        // 整批，实际并行度只有批级）。确定性序号已预分配，完成顺序不影响产物
         await Parallel.ForEachAsync(
-            batches,
+            renderTargets.Where(p => p.Kind != "home"),
             new ParallelOptions
             {
                 MaxDegreeOfParallelism = options.Parallelism,
                 CancellationToken = cancellationToken
             },
-            async (batch, ct) =>
-            {
-                await RenderBatchAsync(batch, ct).ConfigureAwait(false);
-            });
+            async (page, ct) => await RenderOneAsync(page, ct).ConfigureAwait(false));
 
-        async ValueTask RenderBatchAsync(PageContext[] batch, CancellationToken ct)
+        async ValueTask RenderOneAsync(PageContext page, CancellationToken ct)
         {
-                foreach (var page in batch)
                 {
                     // 确定性序号（E7）：键 = renderTargets 序 × 槽位数 + 格式序
                     renderTargetIndexes.TryGetValue(page, out var targetIndex);
@@ -631,18 +625,16 @@ public sealed partial class SiteBuilder
         if (extraTargets.Count > 0)
         {
             // 补页并行渲染（T3.2，原串行 Chunk 逐批 await）：补页间无次序依赖
-            //（分页确证已完成，页面级 Store 独立），序号已预分配故确定性不受影响
+            //（分页确证已完成，页面级 Store 独立），序号已预分配故确定性不受影响。
+            // B4.1：与主段同口径逐页并行，不再按批串行
             await Parallel.ForEachAsync(
-                extraTargets.Chunk(batchSize),
+                extraTargets,
                 new ParallelOptions
                 {
                     MaxDegreeOfParallelism = options.Parallelism,
                     CancellationToken = cancellationToken
                 },
-                async (batch, ct) =>
-                {
-                    await RenderBatchAsync(batch, ct).ConfigureAwait(false);
-                });
+                async (page, ct) => await RenderOneAsync(page, ct).ConfigureAwait(false));
         }
 
         // 按确定性序号输出（E7）：并发完成顺序不影响列表顺序与去重胜者

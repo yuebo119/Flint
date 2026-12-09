@@ -205,7 +205,8 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
             FluidTemplateFilters.Register(filters);
             // Hugo 名过滤器族（P4-2）：titleize/humanize/markdownify/delimit/
             // union/i18n 等 Fluid 内置 72 个之外的新站点高频名
-            FluidHugoFilters.Register(filters);
+            // D03：过滤器表按渲染器实例持有（原 static 槽位多站点互相覆盖）
+            new FluidHugoFilters().Register(filters);
             // resources.Get/Match/ByType 的过滤器形态（P4-3 只读档）
             FluidResourceFilters.Register(filters, resources);
         });
