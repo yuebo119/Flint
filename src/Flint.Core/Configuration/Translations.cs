@@ -43,8 +43,11 @@ public static class Translations
                 //（"Skip to main content" 等 16 处实测）
                 foreach (var extension in TranslationExtensions)
                 {
-                    var file = Path.Combine(root, candidate + extension);
-                    if (File.Exists(file))
+                    // B1.13 / D19：按文件系统语义探测——Linux 大小写敏感，
+                    // 配置键 zh-CN 必须能命中 zh-cn.yaml；精确命中走快路径，
+                    // 未命中时枚举目录做忽略大小写匹配
+                    var file = FindTranslationFile(root, candidate + extension);
+                    if (file is not null)
                     {
                         MergeFile(merged, file);
                     }
@@ -58,6 +61,31 @@ public static class Translations
         }
 
         return merged;
+    }
+
+    /// <summary>
+    /// 在 i18n 根下按忽略大小写查找翻译文件（B1.13）：精确命中优先，
+    /// 未命中时枚举目录匹配文件名（Linux 大小写敏感 FS 上 zh-CN 配置能找到 zh-cn.yaml）
+    /// </summary>
+    private static string? FindTranslationFile(string root, string fileName)
+    {
+        var exact = Path.Combine(root, fileName);
+        if (File.Exists(exact))
+        {
+            return exact;
+        }
+        if (!Directory.Exists(root))
+        {
+            return null;
+        }
+        foreach (var file in Directory.EnumerateFiles(root))
+        {
+            if (string.Equals(Path.GetFileName(file), fileName, StringComparison.OrdinalIgnoreCase))
+            {
+                return file;
+            }
+        }
+        return null;
     }
 
     /// <summary>语言文件候选：原样码 → 小写码 → 主段（zh-cn → zh）；去重保序（不含扩展名）</summary>

@@ -397,11 +397,26 @@ Flint build [选项]
 | `--drafts` | `-D` | false | 包含草稿内容 |
 | `--future` | `-F` | false | 包含未来日期的内容 |
 | `--clean` | - | false | 构建前清理输出目录（拒绝与源内容目录重叠的输出目录） |
-| `--cache` | - | false | 启用持久内容缓存（源目录 `.flint-cache/`）：未变化文件免读盘重解析、未变化产物免写盘（渲染照常执行）。实测 14.6k 页语料重复构建扫描+解析段 1.28s → 0.45s（-65%）、总构建 3.50s → 1.44s（-59%） |
+| `--cache` | - | **true** | 持久缓存总开关（历史开关，语义等同默认开启，保留以兼容旧脚本） |
+| `--no-cache` | - | false | 禁用持久缓存（内容 blob、资产索引、输出写盘跳过全部不读写） |
 | `--missing-layout` | - | `error` | 缺模板时的处理：`error` 构建失败 / `skip` 跳过该页 |
 | `--verbose` | `-v` | false | 详细输出（根命令与子命令均可） |
 
-**`--cache` 说明**：缓存在源目录 `.flint-cache/content.blob`，被 CI 或本地重复构建复用。使用它的仓库应把 `.flint-cache/` 加入 `.gitignore`（缓存含内容原文，且体积与内容同量级）。已知边界：同一文件系统时间片内、同长度的内容改写可能漏检（NTFS 时间片下编辑器原子替换场景），因此该缓存是显式开关而非默认行为；`--clean` 不影响缓存（缓存在源侧），需强制重读时删 `.flint-cache/` 即可。
+**持久缓存（2026-12-09 起默认开启）**：缓存在源目录 `.flint-cache/`（`content.blob` 原始内容字节、`assets.blob` 资产索引、`output.blob` 输出写盘索引，附带自包含 `.gitignore`，不会进入 `git status`）。默认构建即复用：未变化文件免读盘重解析、未变化资产免解码重编码、未变化产物免写盘（渲染照常执行）。实测万页语料重复构建 3.30s → 0.46s（缓存全命中口径）。
+
+- 关闭路径：`--no-cache` 或站点配置 `[build] cache = false`
+- 写盘跳过带产物 mtime/size 校验：产物被外部改坏或替换后会被重写
+- 监视模式（`serve`）自动排除 `.flint-cache/`，构建写缓存不会自触发
+- 已知边界：同一文件系统时间片内、同长度的内容改写可能漏检（NTFS 时间片下编辑器原子替换场景）；强制重建时用 `--clean --no-cache` 或删除 `.flint-cache/`
+- `--clean` 只绕过写盘跳过（产物已删），缓存索引保留并在本轮重建后刷新
+
+**static 直通（2026-12-09 起默认）**：`static/` 目录原样拷贝到输出根——图片不解码重编码、CSS 不压缩、不生成指纹名（对齐 Hugo 的 static 语义）。`assets/` 仍走处理管线（图片优化、Sass 编译、JS 打包与 `--minify` 压缩）。
+
+- 恢复旧行为（static 图片走图片处理）：站点配置 `[build] optimizeStaticImages = true`
+- `--minify` 不作用于 `static/`（对齐 Hugo：static 原样发布）；需要压缩的样式请放 `assets/`
+- 同名输出路径时 `static/` 覆盖 `assets/`（此前实现与文档相反，已修正）
+
+**模板转义（安全）**：引擎自行拼接 HTML 的属性位（`src`/`srcset`/`sizes`/`alt`/代码块 `class`）恒常做 HTML 属性编码。`safeHTML`/`safe_html` 等过滤器返回显式 SafeString 类型。`[security] autoEscapeTemplates = true` 为预留的严格转义开关（默认 false）：两个模板引擎都没有 Go html/template 的上下文分析能力，整站强制转义会把 `.Content`/`inner` 等已渲染 HTML 二次转义，仅建议内容全部来自数据的站点试用。
 
 **构建警告**（不阻断构建，输出在"警告 (N)"段）：
 
@@ -425,7 +440,8 @@ Flint serve [选项]
 | `--open` | - | true | 自动打开浏览器（`-o` 归 build --output，serve 不占用） |
 | `--livereload` | `-l` | true | 启用热重载 |
 | `--drafts` | `-D` | true | 包含草稿内容 |
-| `--cache` | - | false | 启用持久内容缓存（首次全量构建跳过未变化文件的读盘；与 `build --cache` 同址同语义） |
+| `--cache` | - | **true** | 持久缓存（与 `build` 同址同语义；历史开关，语义等同默认开启） |
+| `--no-cache` | - | false | 禁用持久缓存 |
 | `--verbose` | `-v` | false | 详细输出（根命令与子命令均可） |
 
 ### Flint version - 版本信息
