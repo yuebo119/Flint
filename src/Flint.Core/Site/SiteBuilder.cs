@@ -190,7 +190,7 @@ public sealed partial class SiteBuilder : ISiteBuilder
             // 签名顺带算出并传给 BuildSiteContext（#12 投影复用；XOR 聚合成本
             // 为一次全树 Walk，万页毫秒级）
             var siteData = await LoadSiteDataAsync(options, config.ThemeNames, config, cancellationToken);
-            var translations = Translations.Load(
+            var translations = LoadCachedTranslations(
                 options.SourcePath, config.ThemeNames, config.LanguageCode);
             // 多语言（0.4.0）：全部语言各加载一份 i18n 表（含主段回退链），
             // 供 i18n 函数按当前页语言取表；单语言站点为空字典零开销
@@ -200,7 +200,7 @@ public sealed partial class SiteBuilder : ISiteBuilder
             {
                 if (!translationsByLanguage.ContainsKey(lang))
                 {
-                    translationsByLanguage[lang] = Translations.Load(
+                    translationsByLanguage[lang] = LoadCachedTranslations(
                         options.SourcePath, config.ThemeNames, lang);
                 }
             }
