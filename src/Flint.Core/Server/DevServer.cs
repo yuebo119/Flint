@@ -8,6 +8,7 @@ using System.Net.WebSockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Flint.Core.Abstractions;
+using Flint.Core.Configuration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -29,6 +30,12 @@ public sealed class DevServer : IDevServer, IDisposable
     private CancellationTokenSource? _cts;
     private WebApplication? _app;
     private bool _isDisposed;
+
+    /// <summary>
+    /// 配置快照（B6.2）：serve 的内容保存事件复用该配置，不再每事件重新解析；
+    /// 配置类事件（顶层 flint./config./hugo. 或 config/ 目录）命中时重载
+    /// </summary>
+    private SiteConfig? _cachedConfig;
 
     /// <inheritdoc />
     public bool IsRunning { get; private set; }
@@ -152,6 +159,21 @@ public sealed class DevServer : IDevServer, IDisposable
 
     private async Task InitialBuildAsync(DevServerOptions options, CancellationToken cancellationToken)
     {
+        // B6.2：首次构建即建立配置快照（调用方已加载则直接复用）。
+        // 目录无配置文件时不对抗（最小站点/测试构造）：留空交由 SiteBuilder 处理
+        _cachedConfig = options.PreloadedConfig;
+        if (_cachedConfig is null)
+        {
+            try
+            {
+                _cachedConfig = await new ConfigLoader().AutoLoadAsync(
+                    options.SourcePath, cancellationToken);
+            }
+            catch (FileNotFoundException)
+            {
+                _cachedConfig = null;
+            }
+        }
         var buildOptions = new Models.BuildOptions
         {
             SourcePath = options.SourcePath,
@@ -159,7 +181,7 @@ public sealed class DevServer : IDevServer, IDisposable
             IncludeDrafts = options.IncludeDrafts,
             IncludeFuture = options.IncludeFuture,
             Parallelism = Environment.ProcessorCount,
-            PreloadedConfig = options.PreloadedConfig,
+            PreloadedConfig = _cachedConfig,
             // serve --cache：首次全量构建的扫描段走持久缓存（大语料省秒级）
             CachePath = options.CachePath,
             OptimizeStaticImages = options.OptimizeStaticImages
@@ -328,6 +350,19 @@ public sealed class DevServer : IDevServer, IDisposable
 
         try
         {
+            // B6.2：配置事件驱动重载；其余事件复用快照（内容保存不再解析配置）
+            if (IsConfigPath(evt.Path, options.SourcePath))
+            {
+                try
+                {
+                    _cachedConfig = await new ConfigLoader().AutoLoadAsync(
+                        options.SourcePath, cancellationToken);
+                }
+                catch (FileNotFoundException)
+                {
+                    _cachedConfig = null; // 配置被删：交给 SiteBuilder 报错
+                }
+            }
             var buildOptions = new Models.BuildOptions
             {
                 SourcePath = options.SourcePath,
@@ -335,6 +370,7 @@ public sealed class DevServer : IDevServer, IDisposable
                 IncludeDrafts = options.IncludeDrafts,
                 IncludeFuture = options.IncludeFuture,
                 Parallelism = Environment.ProcessorCount,
+                PreloadedConfig = _cachedConfig,
                 // fast render mode（T4.4）：模板变化的增量构建只重渲染浏览器访问中的页面
                 PreferredUrls = options.FastRenderMode ? _recentUrls.Snapshot() : null,
                 // serve --cache：模板变化/mass edit 触发的全量重建同样走持久缓存
@@ -419,6 +455,41 @@ public sealed class DevServer : IDevServer, IDisposable
             }
         }
         return "/" + Path.GetFileName(normalized);
+    }
+
+    /// <summary>
+    /// 是否为配置类路径（B6.2）：顶层 flint./config./hugo. 文件或 config/ 目录段
+    /// </summary>
+    internal static bool IsConfigPath(string path, string sourcePath)
+    {
+        var normalized = Path.GetFullPath(path);
+        var root = Path.GetFullPath(sourcePath);
+        if (!root.EndsWith(Path.DirectorySeparatorChar))
+        {
+            root += Path.DirectorySeparatorChar;
+        }
+        if (!normalized.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var relative = normalized[root.Length..];
+        var segments = relative.Split(
+            Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0)
+        {
+            return false;
+        }
+
+        var fileName = segments[^1];
+        if (segments.Length == 1 &&
+            (fileName.StartsWith("flint.", StringComparison.OrdinalIgnoreCase)
+             || fileName.StartsWith("config.", StringComparison.OrdinalIgnoreCase)
+             || fileName.StartsWith("hugo.", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+        return string.Equals(segments[0], "config", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
