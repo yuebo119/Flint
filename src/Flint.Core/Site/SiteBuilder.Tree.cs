@@ -1170,7 +1170,7 @@ public sealed partial class SiteBuilder
             // node.Key 是**根相对**路径（/posts），不含 baseURL 子路径——直接用带
             // 前缀的 relPermalink 会把子路径名（主题名）当成段名：.Section/.Type
             // 全错，`where … "Type" "posts"` 过滤落空（loveit 首页空的根因）
-            Section = SectionOfKind(node.Key),
+            Section = SectionOfKind(node.Key, config.Languages),
             Params = cascadedParams
         };
     }
@@ -1251,10 +1251,19 @@ public sealed partial class SiteBuilder
     private static bool IsTopLevelKey(string key) =>
         !key.TrimStart('/').Contains('/', StringComparison.Ordinal);
 
-    /// <summary>页面相对 URL → Hugo <c>.Section</c>（路径首段；home 为 "/" 时为空串）</summary>
-    private static string SectionOfKind(string relPermalink)
+    /// <summary>
+    /// 页面相对 URL → Hugo <c>.Section</c>（路径首段；home 为 "/" 时为空串）。
+    /// 多语言（D11/B1.7）：首段是语言码时跳过它——中文版 /zh-cn/posts/ 的
+    /// .Section 应是 posts，此前得到 "zh-cn"
+    /// </summary>
+    private static string SectionOfKind(
+        string relPermalink, IReadOnlyDictionary<string, LanguageConfig> languages)
     {
         var segments = relPermalink.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length > 1 && languages.ContainsKey(segments[0]))
+        {
+            return segments[1];
+        }
         return segments.Length > 0 ? segments[0] : "";
     }
 
@@ -1320,7 +1329,7 @@ public sealed partial class SiteBuilder
         // baseURL 子路径前缀——段名/Type 从根相对形式推导，否则子路径名（主题名）
         // 会被当成段名：.Section/.Type 全错，主题的 `where … "Type" "posts"` 过滤
         // 落空（loveit 首页只渲染 _index 正文、无文章列表的根因）
-        var sectionName = SectionOfKind(permalink);
+        var sectionName = SectionOfKind(permalink, config.Languages);
 
         return new PageContext
         {
@@ -1374,7 +1383,7 @@ public sealed partial class SiteBuilder
                 : () => LoadBundleResources(content.SourcePath),
             Draft = draft,
             Weight = weight,
-            Section = SectionOfKind(relPermalink),
+            Section = SectionOfKind(relPermalink, config.Languages),
             MenuEntries = content.Metadata.Menus is { Count: > 0 } menus
                 ? menus.ToDictionary(
                     kvp => kvp.Key,

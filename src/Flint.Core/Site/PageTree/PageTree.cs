@@ -246,6 +246,17 @@ public sealed class PageTree
         var directory = Path.GetDirectoryName(normalized)?.Replace('\\', '/') ?? "";
 
         var baseName = Path.GetFileNameWithoutExtension(fileName);
+        // D11/B1.7：剥语言后缀——index.zh-cn.md / _index.zh-cn.md 必须识别为
+        // leaf/branch bundle（原实现按 "index"/"_index" 精确比较，带后缀时落入
+        // Single，语言版 section 页 kind=page、bundle 资源丢失）
+        var stemDot = baseName.IndexOf('.');
+        var stem = stemDot > 0 ? baseName[..stemDot] : baseName;
+        if (!stem.Equals("index", StringComparison.OrdinalIgnoreCase) &&
+            !stem.Equals("_index", StringComparison.OrdinalIgnoreCase))
+        {
+            stem = baseName;
+        }
+        baseName = stem;
         var isMarkdownish = fileName.EndsWith(".md", StringComparison.Ordinal)
                             || fileName.EndsWith(".markdown", StringComparison.Ordinal)
                             || fileName.EndsWith(".html", StringComparison.Ordinal);
