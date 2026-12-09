@@ -324,7 +324,16 @@ public static partial class ConfigParser
         return value switch
         {
             bool b => b,
-            string s => bool.TryParse(s, out var result) ? result : null,
+            // B1.9/D14：布尔词表兼容 YAML 1.1 写法（yes/no/on/off）——
+            // 原实现只认 true/false，buildDrafts: yes 静默为 false
+            string s => bool.TryParse(s, out var result)
+                ? result
+                : s.Trim().ToLowerInvariant() switch
+                {
+                    "yes" or "on" => true,
+                    "no" or "off" => false,
+                    _ => null
+                },
             _ => null
         };
     }

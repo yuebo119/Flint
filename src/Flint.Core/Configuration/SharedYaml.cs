@@ -31,7 +31,8 @@ internal static class SharedYaml
         return value switch
         {
             null => new Dictionary<string, object>(StringComparer.Ordinal),
-            Dictionary<object, object?> map => ToDictionary(map),
+            Dictionary<string, object> map => map,
+            Dictionary<object, object?> objectMap => ToDictionary(objectMap),
             _ => throw new YamlException("YAML 根节点不是映射")
         };
     }
@@ -91,12 +92,20 @@ internal static class SharedYaml
         switch (parser.CurrentEventType)
         {
             case ParseEventType.MappingStart:
-                var map = new Dictionary<object, object?>();
+                // B1.9/D13：嵌套映射直接归一为 Dictionary<string, object>——
+                // 原实现返回 Dictionary<object, object?>，配置深合并的类型检查
+                // （is Dictionary<string, object>）不命中，目录式配置嵌套段退化为
+                // 浅覆盖（整段替换而非逐键合并）
+                var map = new Dictionary<string, object>(StringComparer.Ordinal);
                 parser.Read();
                 while (parser.CurrentEventType != ParseEventType.MappingEnd)
                 {
                     var key = parser.ReadScalarAsString() ?? "";
-                    map[key] = ParseNode(ref parser);
+                    var value = ParseNode(ref parser);
+                    if (value is not null)
+                    {
+                        map[key] = value;
+                    }
                 }
                 parser.Read();
                 return map;
