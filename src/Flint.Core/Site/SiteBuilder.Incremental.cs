@@ -91,6 +91,11 @@ public sealed partial class SiteBuilder
             var config = options.PreloadedConfig ?? await _configLoader.AutoLoadAsync(
                 options.SourcePath, cancellationToken);
 
+            // 短代码注册（B1.2）：增量路径同样刷新注册表——长驻实例的注册状态
+            // 不能依赖"上次全量构建时的文件内容"，短代码文件变化后必须先重注册
+            //（随后 forcesFullAssemble 会因共享 identity 转全量，重解析全部内容）
+            RegisterSiteShortcodes(options.SourcePath, config);
+
             // 依赖图扩展：模板/partial 变化 → 使用它们的页面（此前依赖图无人喂，改 layout 页面不会更新）
             var affectedFiles = _dependencyGraph.GetAffectedFiles(changedFiles).ToList();
 
@@ -737,6 +742,17 @@ public sealed partial class SiteBuilder
                 || string.Equals(assetDirName, "archetypes", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(assetDirName, "i18n", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(assetDirName, "config", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // 站点短代码目录（layouts/shortcodes 与 Hugo v0.146+ 的 _shortcodes）：
+        // 短代码在**解析期**展开，已解析内容不会重跑——文件变更必须全量重解析，
+        // 否则 watch 下改短代码后页面输出不变（D05）。主题同名目录已在下方分支覆盖
+        if (segments.Length >= 2 &&
+            string.Equals(segments[0], "layouts", StringComparison.OrdinalIgnoreCase) &&
+            (string.Equals(segments[1], "shortcodes", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(segments[1], "_shortcodes", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
         }
 
         // config/ 目录式配置与 i18n/ 翻译表：两者都是全站输入（配置重载/翻译生效），
