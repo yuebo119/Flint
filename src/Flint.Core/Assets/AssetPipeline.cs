@@ -102,8 +102,16 @@ public sealed class AssetPipeline : IAssetPipeline
             return CreatePassthroughAsset(asset);
         }
 
-        // 计算内容哈希用于缓存；键必须组合选项指纹与资源类型
+        // 计算内容哈希用于缓存；键必须组合选项指纹与资源类型。
+        // B1.5/D08：Sass 入口的缓存键必须含跨文件依赖摘要——只有入口内容哈希时，
+        // 改同目录 _variables.scss 后主 CSS 会命中旧缓存（默认构建即可复现）
         var cacheKey = $"{_optionsFingerprint}:{asset.Type}:{ContentHasher.ComputeHash(asset.Content.Span)}";
+        if (asset.Type == AssetType.Style &&
+            (asset.Extension is ".scss" or ".sass") &&
+            _options.CompileSass && _sassCompiler != null)
+        {
+            cacheKey += ":deps:" + ComputeSassDependencyFingerprint(asset);
+        }
 
         // 检查内存缓存
         if (_options.EnableMemoryCache && _memoryCache.TryGetValue(cacheKey, out var cached))
@@ -161,6 +169,62 @@ public sealed class AssetPipeline : IAssetPipeline
         }
 
         return processed;
+    }
+
+    /// <summary>
+    /// Sass 依赖聚合指纹（B1.5/D08）：入口源目录 + 全部 IncludePaths 下
+    /// <c>.scss/.sass</c> 的 (相对路径, mtime, size) 排序后 FNV-64 聚合。
+    /// 不做 <c>@import</c> 文本扫描（动态 import/变量路径/includePaths 嵌套使其
+    /// 不可靠），目录级聚合宁可过度失效也不产出陈旧 CSS。键含 Flint 版本
+    /// </summary>
+    private string ComputeSassDependencyFingerprint(AssetFile asset)
+    {
+        var roots = new List<string>();
+        var entryDir = Path.GetDirectoryName(Path.GetFullPath(asset.SourcePath));
+        if (!string.IsNullOrEmpty(entryDir))
+        {
+            roots.Add(entryDir);
+        }
+        foreach (var include in _options.DefaultSassOptions.IncludePaths)
+        {
+            if (!string.IsNullOrEmpty(include))
+            {
+                roots.Add(Path.GetFullPath(include));
+            }
+        }
+
+        var parts = new List<string>();
+        foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!Directory.Exists(root))
+            {
+                continue;
+            }
+            foreach (var file in Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories))
+            {
+                if (!file.EndsWith(".scss", StringComparison.OrdinalIgnoreCase) &&
+                    !file.EndsWith(".sass", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                var info = new FileInfo(file);
+                parts.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                    $"{Path.GetRelativePath(root, file)}|{info.LastWriteTimeUtc.Ticks}|{info.Length}"));
+            }
+        }
+        parts.Sort(StringComparer.Ordinal);
+
+        const ulong prime = 1099511628211UL;
+        var hash = 14695981039346656037UL;
+        foreach (var part in parts)
+        {
+            foreach (var c in part)
+            {
+                hash = (hash ^ c) * prime;
+            }
+        }
+        return hash.ToString("x16", System.Globalization.CultureInfo.InvariantCulture)
+               + "|" + FlintInfo.Version;
     }
 
     /// <summary>
