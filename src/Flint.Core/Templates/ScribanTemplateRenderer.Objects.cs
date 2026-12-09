@@ -661,7 +661,11 @@ public sealed partial class ScribanTemplateRenderer
             // 故从成员字典里摘出来，统一走这里以便记录访问
             if (member is "paginator" or "Paginator")
             {
-                ScribanTemplateRenderer.NotePaginateInvoked(_page.RelPermalink);
+                // 登记键必须与产出端查询键同源（列表根）：term/taxonomy 的第 N 页
+                // RelPermalink 带 /page/N/ 后缀，而 /page/N/ 产出查询用列表根——
+                // 用 Paginator.BaseRelPermalink 归一（B1.4 调查发现）
+                ScribanTemplateRenderer.NotePaginateInvoked(
+                    _page.Paginator?.BaseRelPermalink ?? _page.RelPermalink);
                 // 模板自己调过 `.Paginate` 时，Hugo 的 `.Paginator` 返回**那一次创建**的
                 // 分页器（`.Paginate` 会改写该页的 paginator）；只有模板没调过才用
                 // 构建期预绑定的隐式分页器。两者集合可能不同（stack 的 home：模板传空集
@@ -1144,7 +1148,9 @@ public sealed partial class ScribanTemplateRenderer
         {
             // 记录"本列表页被模板分页"——站点渲染据此决定是否产 /page/N/
             //（Hugo 语义：分页页由模板调用驱动，不是站点级预生成）
-            ScribanTemplateRenderer.NotePaginateInvoked(page.RelPermalink);
+            // 同 .Paginator 分支：登记列表根（第 N 页的带后缀路径会与产出端查询 key 不一致）
+            ScribanTemplateRenderer.NotePaginateInvoked(
+                page.Paginator?.BaseRelPermalink ?? page.RelPermalink);
 
             // **显式集合**：Hugo 的 `.Paginate $pages` 按传入集合分页（页数、每页内容
             // 都以它为准）。旧实现丢弃实参、恒按当前页 Pages → 主题传

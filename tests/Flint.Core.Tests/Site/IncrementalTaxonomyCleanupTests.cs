@@ -131,6 +131,44 @@ public sealed class IncrementalTaxonomyCleanupTests : IDisposable
         Assert.True(File.Exists(OutPath(Path.Combine("tags", "alpha", "index.html"))));
     }
 
+    [Fact]
+    public async Task 分页缩减后多余分页页被清理()
+    {
+        var builder = CreateBuilder();
+        var options = CreateOptions();
+
+        var full = await builder.BuildAsync(options);
+        Assert.True(full.Success, string.Join(" | ", full.Errors.Select(e => e.Message)));
+
+        // 手工放置上轮分页产物（模拟"数据曾有 6 页、模板确实产出过分页"的状态）：
+        // term 页 .Paginate 的产出路径在测试站点不可稳定触发（模板驱动），
+        // 清理逻辑的验证不依赖产出端
+        for (var n = 2; n <= 6; n++)
+        {
+            var dir = OutPath(Path.Combine("tags", "alpha", "page", n.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "index.html"), $"page {n}");
+        }
+
+        // 删 3 篇 → 当前数据只剩 3 页；page/4..6 必须被清理
+        var removed = new List<string>();
+        for (var i = 4; i <= 6; i++)
+        {
+            var path = Path.Combine(_siteDir, "content", $"alpha{i}.md");
+            File.Delete(path);
+            removed.Add(path);
+        }
+        var incremental = await builder.IncrementalBuildAsync(options, removed);
+
+        Assert.True(incremental.Success, string.Join(" | ", incremental.Errors.Select(e => e.Message)));
+        Assert.False(File.Exists(OutPath(Path.Combine("tags", "alpha", "page", "4", "index.html"))),
+            "分页缩减后 /page/4/ 应删除");
+        Assert.False(File.Exists(OutPath(Path.Combine("tags", "alpha", "page", "6", "index.html"))),
+            "分页缩减后 /page/6/ 应删除");
+        // 保留范围内不受影响
+        Assert.True(File.Exists(OutPath(Path.Combine("tags", "alpha", "page", "2", "index.html"))));
+    }
+
     private sealed class StubAssetPipeline : Flint.Core.Abstractions.IAssetPipeline
     {
         private readonly string _sourceRoot;

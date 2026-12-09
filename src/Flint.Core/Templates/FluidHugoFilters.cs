@@ -626,10 +626,13 @@ internal sealed class FluidHugoFilters
     /// </summary>
     private static async ValueTask<FluidValue> Paginate(FluidValue input, FilterArguments args, TemplateContext ctx)
     {
-        // 经 AmbientValues 取当前页面的 RelPermalink（CreateFluidContext 设置）
-        var relPermalink = ctx.AmbientValues.TryGetValue(CurrentPageRelPermalinkKey, out var v) && v is string s
+        // 经 AmbientValues 取当前页面的**列表根** RelPermalink（CreateFluidContext 设置）：
+        // 第 N 页带 /page/N/ 后缀的路径与产出端查询 key 不一致，必须用列表根
+        var relPermalink = ctx.AmbientValues.TryGetValue(CurrentPageBaseRelPermalinkKey, out var v) && v is string s
             ? s
-            : null;
+            : ctx.AmbientValues.TryGetValue(CurrentPageRelPermalinkKey, out var v2) && v2 is string s2
+                ? s2
+                : null;
         if (!string.IsNullOrEmpty(relPermalink))
         {
             Flint.Core.Site.BuildRenderStateAccess.NotePaginateInvoked(relPermalink);
@@ -645,6 +648,9 @@ internal sealed class FluidHugoFilters
 
     /// <summary>AmbientValues 键：当前页面的 RelPermalink（paginate 过滤器用）</summary>
     internal const string CurrentPageRelPermalinkKey = "__flint_fluid_current_page_rel";
+
+    /// <summary>当前页的列表根 RelPermalink（分页页去掉 /page/N/；paginate 登记用）</summary>
+    internal const string CurrentPageBaseRelPermalinkKey = "__flint_fluid_current_page_base_rel";
 
     /// <summary>AmbientValues 键：站点上下文（related 过滤器取 regular_pages 候选集）</summary>
     internal const string SiteKey = "__flint_fluid_site";

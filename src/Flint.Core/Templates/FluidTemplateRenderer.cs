@@ -510,6 +510,9 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
                 : context.Site.Translations;
         // 当前页面 RelPermalink（paginate 过滤器登记分页追踪用，2026-10-21）
         fluidContext.AmbientValues[FluidHugoFilters.CurrentPageRelPermalinkKey] = context.Page.RelPermalink;
+        // 列表根（分页页去后缀）：登记键与 /page/N/ 产出端查询 key 必须同源
+        fluidContext.AmbientValues[FluidHugoFilters.CurrentPageBaseRelPermalinkKey] =
+            context.Page.Paginator?.BaseRelPermalink ?? context.Page.RelPermalink;
         fluidContext.AmbientValues[FluidHugoFilters.SiteKey] = context.Site;
         // 页面/站点 params（param 过滤器查找用，2026-10-21：Hugo .Param 语义——
         // 页面参数未命中时回落站点参数）
