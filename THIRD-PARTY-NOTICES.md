@@ -7,7 +7,7 @@ Flint 本体以 MIT 许可发布（见 `LICENSE`）。本文档对应 0.4.0 线�
 
 | 组件 | 版本 | 许可 | 说明 |
 | --- | --- | --- | --- |
-| System.CommandLine | 3.0.0 | MIT | CLI 解析 |
+| System.CommandLine | 3.0.1 | MIT | CLI 解析 |
 | Scriban | 7.6.1 | BSD-2-Clause | Hugo 兼容模板引擎 |
 | Fluid.Core | 3.0.1 | MIT | Liquid 主力模板引擎 |
 | Markdig | 1.6.0 | BSD-2-Clause | Markdown 解析 |

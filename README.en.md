@@ -527,7 +527,7 @@ site. Migrating Hugo themes goes through the Scriban compatibility layer
 | **Lightning CSS** | CSS minification (external CLI, falls back to built-in simple minifier) |
 | **ImgCs 0.3.0** | Image processing (decode/resize/format conversion/responsive/metadata; MIT, AOT-compatible) |
 | **Tommy 3.1.2 / VYaml 1.6.2** | TOML config and YAML Front Matter parsing |
-| **System.CommandLine 3.0.0** | CLI framework |
+| **System.CommandLine 3.0.1** | CLI framework |
 | **Kestrel** | Dev server (hot reload) |
 | **Server GC** | Multi-core parallel collection (batch throughput) |
 | **xunit.v3 4.0.2 / FsCheck 3.6.0 / BenchmarkDotNet** | Testing and benchmarking (test-side only; not in the product) |

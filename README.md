@@ -493,7 +493,7 @@ Dart Sass，装好 sass 或设 `FLINT_SASS` 指向可执行文件。
 | **Lightning CSS**                                    | CSS 压缩（外部 CLI，缺失回退内置简单压缩）                                |
 | **ImgCs 0.3.0**                                      | 图片处理（解码/缩放/格式转换/响应式/元数据；MIT，AOT 兼容）                 |
 | **Tommy 3.1.2 / VYaml 1.6.2**                        | TOML 配置与 YAML Front Matter 解析                                        |
-| **System.CommandLine 3.0.0-rc.3**                    | CLI 命令行框架                                                            |
+| **System.CommandLine 3.0.1**                         | CLI 命令行框架                                                            |
 | **Kestrel**                                          | 开发服务器（热重载）                                                      |
 | **Server GC**                                        | 多核并行回收（批处理吞吐）                                                |
 | **xunit.v3 4.0.2 / FsCheck 3.6.0 / BenchmarkDotNet** | 测试与基准（测试侧依赖，不入产品）                                        |

@@ -5,8 +5,9 @@
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
   <ItemGroup>
-    <!-- CLI 框架（3.0 正式版：.NET 11 同期 GA，较 rc.3 无 API 迁移成本） -->
-    <PackageVersion Include="System.CommandLine" Version="3.0.0" />
+    <!-- CLI 框架（3.0 正式版：.NET 11 同期 GA，较 rc.3 无 API 迁移成本；
+         3.0.1 由 .NET VMR（dotnet/dotnet）构建发布，nuspec 的 net10.0 目标组无额外依赖） -->
+    <PackageVersion Include="System.CommandLine" Version="3.0.1" />
     <!-- 模板引擎：双引擎 auto 路由（.liquid→Fluid、Hugo .html→Scriban）；
          新站点为 Fluid 原生（Liquid 内置兜底），Scriban 长期做 Hugo 兼容 -->
     <PackageVersion Include="Scriban" Version="7.6.1" />
@@ -36,7 +37,7 @@
     <!-- Sass/SCSS：统一外部原生 Dart Sass CLI，不再引用 DartSass.Native -->
     <!-- HTML/CSS/JS 压缩：CSS 走外部 Lightning CSS，移除 NUglify -->
     <!-- 测试框架 -->
-    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
     <PackageVersion Include="FsCheck" Version="3.6.0" />
