@@ -1368,7 +1368,10 @@ public sealed partial class SiteBuilder
             Layout = layout,
             Outputs = content.Metadata.Outputs,
             SourcePath = content.SourcePath,
-            Resources = LoadBundleResources(content.SourcePath),
+            // B5.5 惰性：bundle 目录枚举推迟到首次访问 .Resources
+            ResourcesFactory = content.SourcePath is null
+                ? null
+                : () => LoadBundleResources(content.SourcePath),
             Draft = draft,
             Weight = weight,
             Section = SectionOfKind(relPermalink),
@@ -1390,7 +1393,8 @@ public sealed partial class SiteBuilder
             RawContent = content.RawMarkdown,
             // 目录 HTML（Hugo .TableOfContents 语义）+ 标题列表（.Fragments 数据源）：
             // 层级区间取 markup.tableOfContents 配置（默认 2..3），主题按字符串消费
-            TableOfContents = Content.TocRenderer.Render(
+            // B5.5 惰性：TOC 渲染推迟到首次访问 .TableOfContents（不用的站点零成本）
+            TocFactory = () => Content.TocRenderer.Render(
                 content.Headings,
                 config.Markup.TableOfContents.StartLevel,
                 config.Markup.TableOfContents.EndLevel,

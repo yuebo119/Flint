@@ -965,11 +965,8 @@ public sealed partial class SiteBuilder
             relPath = relPath[..^5];
         }
         var combined = Path.Combine(outputPath, relPath, format.BaseName + format.Extension);
-        var outputRoot = OutputRootPrefix(outputPath);
-        if (!Path.GetFullPath(combined).StartsWith(outputRoot, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException($"页面输出路径逃逸输出目录，已拒绝: {relPermalink}");
-        }
+        // B5.7：段校验替代 GetFullPath 前缀校验（零规范化开销，语义等价）
+        EnsureOutputRelativeSafe(relPath, relPermalink);
         return combined;
     }
 
@@ -1012,12 +1009,32 @@ public sealed partial class SiteBuilder
     {
         var path = relPermalink.TrimStart('/');
         var combined = Path.Combine(outputPath, path);
-        var outputRoot = OutputRootPrefix(outputPath);
-        if (!Path.GetFullPath(combined).StartsWith(outputRoot, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException($"页面输出路径逃逸输出目录，已拒绝: {relPermalink}");
-        }
+        EnsureOutputRelativeSafe(path, relPermalink);
         return combined;
+    }
+
+    /// <summary>
+    /// 输出相对路径段校验（B5.7）：拒绝绝对路径与 ".." 段。与"GetFullPath 后
+    /// StartsWith 输出根"等价——无 ".." 段的非 rooted 相对路径不可能逃逸输出根，
+    /// 但省掉每次写盘一次路径规范化。".." 快筛保证合法路径零分配
+    /// </summary>
+    private static void EnsureOutputRelativeSafe(string relativePath, string originalPermalink)
+    {
+        if (Path.IsPathRooted(relativePath))
+        {
+            throw new InvalidOperationException($"页面输出路径逃逸输出目录，已拒绝: {originalPermalink}");
+        }
+        if (!relativePath.Contains("..", StringComparison.Ordinal))
+        {
+            return;
+        }
+        foreach (var segment in relativePath.Split('/', '\\'))
+        {
+            if (segment == "..")
+            {
+                throw new InvalidOperationException($"页面输出路径逃逸输出目录，已拒绝: {originalPermalink}");
+            }
+        }
     }
 
     private static string GetOutputPath(string relPermalink, string outputPath)
@@ -1039,13 +1056,9 @@ public sealed partial class SiteBuilder
         }
 
         // permalink 里的 slug 源自 front matter（用户可控），含 ".." 时会写出输出目录之外——
-        // 组合后做前缀校验，越界即 fail loud（补尾分隔符防兄弟目录前缀误判）
+        // 段校验 fail loud（B5.7：替代 GetFullPath 前缀校验，零路径规范化）
         var combined = Path.Combine(outputPath, path);
-        var outputRoot = OutputRootPrefix(outputPath);
-        if (!Path.GetFullPath(combined).StartsWith(outputRoot, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException($"页面输出路径逃逸输出目录，已拒绝: {relPermalink}");
-        }
+        EnsureOutputRelativeSafe(path, relPermalink);
         return combined;
     }
 
