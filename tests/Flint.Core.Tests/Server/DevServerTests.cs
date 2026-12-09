@@ -4,6 +4,7 @@
 #pragma warning disable CA2000 // 测试代码中不需要处理 Dispose
 #pragma warning disable CA2007 // 测试代码中不需要 ConfigureAwait
 
+using AwesomeAssertions;
 using Flint.Core.Abstractions;
 using Flint.Core.Models;
 using Flint.Core.Server;
@@ -278,17 +279,79 @@ public class DevServerTests : IDisposable
         // 我们只验证 Dispose 不会抛出异常
     }
 
+    [Fact]
+    public async Task StartAsync_搜索窗口耗尽时回退到系统临时端口()
+    {
+        // Arrange：连续占用 101 个端口，模拟 Windows 排除端口段把搜索窗口塞满
+        // （2026-12-09 CI nightly 实测：「无法找到可用端口（从 49775 开始）」）
+        var address = System.Net.IPAddress.Loopback;
+        var listeners = new List<System.Net.Sockets.TcpListener>();
+        var basePort = 0;
+        for (var candidate = 20000; candidate < 60000; candidate += 101)
+        {
+            var batch = new List<System.Net.Sockets.TcpListener>();
+            var occupied = true;
+            for (var p = candidate; p < candidate + 101; p++)
+            {
+                try
+                {
+                    var listener = new System.Net.Sockets.TcpListener(address, p);
+                    listener.Start();
+                    batch.Add(listener);
+                }
+                catch (System.Net.Sockets.SocketException)
+                {
+                    occupied = false;
+                    break;
+                }
+            }
+
+            if (occupied)
+            {
+                basePort = candidate;
+                listeners.AddRange(batch);
+                break;
+            }
+
+            foreach (var listener in batch)
+            {
+                listener.Stop();
+            }
+        }
+
+        Assert.True(basePort > 0, "找不到可连续占用的 101 个端口用于构造场景");
+
+        try
+        {
+            using var server = new DevServer(_siteBuilder);
+
+            // Act：窗口内全被占用，旧实现会抛「无法找到可用端口」
+            var ex = await Record.ExceptionAsync(
+                () => server.StartAsync(CreateDevServerOptions(basePort), CancellationToken.None));
+
+            // Assert：应回退到系统临时端口并正常启动
+            Assert.Null(ex);
+        }
+        finally
+        {
+            foreach (var listener in listeners)
+            {
+                listener.Stop();
+            }
+        }
+    }
+
     #endregion
 
     #region 辅助方法
 
-    private DevServerOptions CreateDevServerOptions()
+    private DevServerOptions CreateDevServerOptions(int port = 0)
     {
         return new DevServerOptions
         {
             SourcePath = _testDir,
             OutputPath = _outputDir,
-            Port = 0, // 使用随机可用端口
+            Port = port, // 0 = 使用随机可用端口
             BindAddress = "127.0.0.1",
             UseHttps = false,
             LiveReload = true,

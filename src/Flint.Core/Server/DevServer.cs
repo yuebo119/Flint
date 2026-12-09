@@ -683,7 +683,22 @@ public sealed class DevServer : IDevServer, IDisposable
             if (IsPortAvailable(address, port))
                 return port;
         }
-        throw new InvalidOperationException($"无法找到可用端口（从 {preferredPort} 开始）");
+
+        // 搜索窗口耗尽：Windows 的排除端口段（Hyper-V / WSL / Docker 预留）可以
+        // 超过 100 个连续端口，窗口内全部绑定失败。此时让系统从临时端口范围分配，
+        // 它能避开排除段（2026-12-09 CI nightly 实测报「无法找到可用端口（从 49775 开始）」）
+        try
+        {
+            using var probe = new TcpListener(address, 0);
+            probe.Start();
+            return ((IPEndPoint)probe.LocalEndpoint).Port;
+        }
+        catch (SocketException ex)
+        {
+            throw new InvalidOperationException(
+                $"无法找到可用端口：从 {preferredPort} 起的 100 个端口均不可用，系统临时端口分配也失败（{ex.Message}）",
+                ex);
+        }
     }
 
     /// <summary>
