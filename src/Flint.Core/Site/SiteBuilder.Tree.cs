@@ -1212,8 +1212,26 @@ public sealed partial class SiteBuilder
     /// 会与一级节点并列，导致 home 排在 `/docs`、`/posts` 之前被装配，派生日期聚合
     /// 读到尚未派生的子 section（techdoc 的 home 日期恒为零，实测）
     /// </summary>
-    private static int DepthOfKey(string key) =>
-        key.Split('/', StringSplitOptions.RemoveEmptyEntries).Length;
+    private static int DepthOfKey(string key)
+    {
+        // 与 Split('/', RemoveEmptyEntries).Length 等价且零分配（B5.3）：
+        // 数"非空段"而非斜杠数——home 的 "/" 深度必须是 0
+        var depth = 0;
+        var inSegment = false;
+        foreach (var c in key)
+        {
+            if (c == '/')
+            {
+                inSegment = false;
+            }
+            else if (!inSegment)
+            {
+                inSegment = true;
+                depth++;
+            }
+        }
+        return depth;
+    }
 
     private static bool IsNonProducingSynthesized(string key, PageContext page) =>
         string.IsNullOrEmpty(page.SourcePath) && key.Contains('/', StringComparison.Ordinal);

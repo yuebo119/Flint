@@ -186,6 +186,18 @@ public sealed class FluidContentIntelligenceTests : IDisposable
     }
 
     [Fact]
+    public async Task srcset_属性位注入被编码()
+    {
+        // B0.4：alt 含 " onerror= 时不得逃逸出属性；sizes 的 <> 与 & 同样编码
+        var o = await RenderAsync(
+            "{% assign img = 'img/photo.png' | resource %}" +
+            "{{ img | srcset: '480', sizes: '<x>&amp;', alt: '\" onerror=\"alert(1)' }}");
+        Assert.DoesNotContain("\" onerror=\"", o);
+        Assert.Contains("alt=\"&quot; onerror=&quot;alert(1)\"", o);
+        Assert.Contains("sizes=\"&lt;x&gt;&amp;amp;\"", o);
+    }
+
+    [Fact]
     public async Task srcset_小档位真实生成并登记()
     {
         // 造 500 宽图，请求 100/200 档 → 两档真生成

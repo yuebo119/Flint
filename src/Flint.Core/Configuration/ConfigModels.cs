@@ -593,6 +593,15 @@ public sealed class SecurityConfig
     /// HTTP 请求超时（秒）
     /// </summary>
     public int HttpTimeout { get; init; } = 30;
+
+    /// <summary>
+    /// 模板严格转义开关（Flint 扩展，默认 <c>false</c>）：<c>[security] autoEscapeTemplates = true</c>。
+    /// 开启后 <c>safe*</c> 过滤器返回的 <see cref="Templates.SafeString"/> 原样输出，
+    /// 其余字符串按 HTML 实体转义。引擎拼接点（属性位）的编码不受此开关影响、恒常生效。
+    /// 注意：当前两个模板引擎都没有 Go html/template 的上下文分析能力，整站严格转义
+    /// 会造成 .Content/inner 二次转义——默认关，仅供内容全部由数据的站点试用
+    /// </summary>
+    public bool AutoEscapeTemplates { get; init; }
 }
 
 /// <summary>

@@ -532,8 +532,9 @@ public sealed partial class BuiltinTemplateFunctions
         });
 
         // safeHTML - 标记为安全 HTML
-        obj.Import("safeHTML", (string? s) => s ?? "");
-        obj.Import("safe_html", (string? s) => s ?? "");
+        // B0.4：返回显式 SafeString（ToString 原文，行为不变；类型供严格转义模式判定）
+        obj.Import("safeHTML", (string? s) => s is null ? "" : new SafeString(s));
+        obj.Import("safe_html", (string? s) => s is null ? "" : new SafeString(s));
     }
 
     [GeneratedRegex(@"([A-Z])")]

@@ -648,7 +648,10 @@ public static partial class ConfigParser
         {
             AllowedDomains = ParseDictStringArray(obj, "allowedDomains") ?? [],
             AllowedCommands = ParseDictStringArray(obj, "allowedCommands") ?? [],
-            HttpTimeout = GetDictInt(obj, "httpTimeout") ?? 30
+            HttpTimeout = GetDictInt(obj, "httpTimeout") ?? 30,
+            AutoEscapeTemplates = GetDictBool(obj, "autoEscapeTemplates")
+                ?? GetDictBool(obj, "autoescapetemplates")
+                ?? false
         };
     }
 

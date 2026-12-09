@@ -176,10 +176,12 @@ internal static class FluidResourceFilters
         return new(FluidValue.Create(html, ctx.Options));
     }
 
-    /// <summary>&lt;img&gt; 属性拼装（srcset/sizes/alt 可选；lazy + async 解码内置）</summary>
+    /// <summary>&lt;img&gt; 属性拼装（srcset/sizes/alt 可选；lazy + async 解码内置）。
+    /// 属性值统一走 <see cref="HtmlAttributeEncoder"/>（B0.4：src/srcset/sizes/alt
+    /// 含 &lt;&gt;\"'&amp; 时被编码，杜绝 " onerror= 之类的属性逃逸）</summary>
     private static string RenderImg(string src, List<(string Url, int W)> entries, string? sizes, string? alt)
     {
-        var sb = new System.Text.StringBuilder("<img src=\"").Append(src).Append('"');
+        var sb = new System.Text.StringBuilder("<img src=\"").Append(HtmlAttributeEncoder.Encode(src)).Append('"');
         if (entries.Count > 0)
         {
             sb.Append(" srcset=\"");
@@ -189,17 +191,17 @@ internal static class FluidResourceFilters
                 {
                     sb.Append(", ");
                 }
-                sb.Append(entries[i].Url).Append(' ').Append(entries[i].W).Append('w');
+                sb.Append(HtmlAttributeEncoder.Encode(entries[i].Url)).Append(' ').Append(entries[i].W).Append('w');
             }
             sb.Append('"');
         }
         if (!string.IsNullOrEmpty(sizes))
         {
-            sb.Append(" sizes=\"").Append(sizes).Append('"');
+            sb.Append(" sizes=\"").Append(HtmlAttributeEncoder.Encode(sizes)).Append('"');
         }
         if (!string.IsNullOrEmpty(alt))
         {
-            sb.Append(" alt=\"").Append(alt.Replace("\"", "&quot;", StringComparison.Ordinal)).Append('"');
+            sb.Append(" alt=\"").Append(HtmlAttributeEncoder.Encode(alt)).Append('"');
         }
         sb.Append(" loading=\"lazy\" decoding=\"async\">");
         return sb.ToString();

@@ -63,12 +63,14 @@ internal sealed class FluidHugoFilters
         f.AddFilter("markdownify", Markdownify);
         f.AddFilter("plainify", Plainify);
         f.AddFilter("jsonify", Jsonify);
-        f.AddFilter("safe_html", Identity);
-        f.AddFilter("safeHTML", Identity);
-        f.AddFilter("safe_css", Identity);
-        f.AddFilter("safe_js", Identity);
-        f.AddFilter("safe_url", Identity);
-        f.AddFilter("safe_attr", Identity);
+        // safe* 系列返回显式 SafeString 类型（B0.4 第 2 项）：输出仍是原文，
+        // 但类型可区分"已声明安全"的字符串，为严格转义模式留判定依据
+        f.AddFilter("safe_html", SafeHtml);
+        f.AddFilter("safeHTML", SafeHtml);
+        f.AddFilter("safe_css", SafeHtml);
+        f.AddFilter("safe_js", SafeHtml);
+        f.AddFilter("safe_url", SafeHtml);
+        f.AddFilter("safe_attr", SafeHtml);
         // ---- 集合族（Fluid 内置 where/sort/map/reject/slice 之外的 Hugo 名）----
         f.AddFilter("delimit", Delimit);
         f.AddFilter("after", After);
@@ -258,6 +260,13 @@ internal sealed class FluidHugoFilters
 
     private static ValueTask<FluidValue> Identity(FluidValue input, FilterArguments args, TemplateContext ctx) =>
         new(input);
+
+    /// <summary>
+    /// safe* 系列（B0.4）：内容原样输出，类型包成 <see cref="SafeString"/>。
+    /// Fluid 输出路径对未知对象取 ToString，SafeString.ToString 返回原文——行为不变
+    /// </summary>
+    private static ValueTask<FluidValue> SafeHtml(FluidValue input, FilterArguments args, TemplateContext ctx) =>
+        new(FluidValue.Create(new SafeString(input.ToStringValue(ctx)), ctx.Options));
 
     // ---- 集合族 ----
 

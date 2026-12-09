@@ -1,7 +1,6 @@
 // Flint 静态站点生成器
 // 分类系统服务实现
 
-using System.Text.RegularExpressions;
 using Flint.Core.Abstractions;
 using Flint.Core.Configuration;
 using Flint.Core.Models;
@@ -218,7 +217,19 @@ public sealed partial class TaxonomyService
     }
 
     /// <summary>
-    /// 生成 URL 友好的 slug
+    /// slug 记忆化缓存（B5.6）：同一词条在分类聚合、permalink、分页里被反复求值，
+    /// 且 taxonomy 名对每个词条重复求一次。词条集合规模有限（站点标签数），
+    /// 上限防长驻进程无限增长
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> SlugCache =
+        new(StringComparer.Ordinal);
+
+    private const int MaxSlugCacheEntries = 16384;
+
+    /// <summary>
+    /// 生成 URL 友好的 slug（记忆化 + 手写扫描，与正则实现等价）：
+    /// 保留 <c>a-z0-9</c>、中文（U+4E00–U+9FFF）与连字符，其余字符折叠为单个连字符，
+    /// 去首尾连字符，最后做 Windows 保留名规避
     /// </summary>
     public static string GenerateSlug(string term)
     {
@@ -227,17 +238,55 @@ public sealed partial class TaxonomyService
             return string.Empty;
         }
 
-        // 转换为小写
-        var slug = term.ToLowerInvariant();
+        if (SlugCache.TryGetValue(term, out var cached))
+        {
+            return cached;
+        }
 
-        // 替换空格和特殊字符为连字符
-        slug = SlugInvalidCharsRegex().Replace(slug, "-");
+        var slug = ComputeSlug(term);
+        if (SlugCache.Count >= MaxSlugCacheEntries)
+        {
+            SlugCache.Clear();
+        }
+        SlugCache.TryAdd(term, slug);
+        return slug;
+    }
 
-        // 移除连续的连字符
-        slug = MultipleHyphensRegex().Replace(slug, "-");
+    private static string ComputeSlug(string term)
+    {
+        var sb = new System.Text.StringBuilder(term.Length);
+        var lastHyphen = false;
+        foreach (var raw in term)
+        {
+            var c = char.ToLowerInvariant(raw);
+            var keep = c is (>= 'a' and <= 'z') or (>= '0' and <= '9')
+                       || (c >= '一' && c <= '鿿')
+                       || c == '-';
+            if (keep)
+            {
+                sb.Append(c);
+                lastHyphen = c == '-';
+            }
+            else if (sb.Length > 0 && !lastHyphen)
+            {
+                // 非法字符折叠为单个连字符（与 "-+" 正则两步的净效果一致）
+                sb.Append('-');
+                lastHyphen = true;
+            }
+        }
 
-        // 移除首尾的连字符
-        slug = slug.Trim('-');
+        // 首尾连字符（等价于 trim('-')；首部在 sb[0] 处，尾部可能残留）
+        var end = sb.Length;
+        while (end > 0 && sb[end - 1] == '-')
+        {
+            end--;
+        }
+        var start = 0;
+        while (start < end && sb[start] == '-')
+        {
+            start++;
+        }
+        var slug = sb.ToString(start, end - start);
 
         // Windows 保留名规避（R1 审计 HYG-B1）：词条 "con"/"nul" 等
         // 在白名单字符集内原样通过，直落会截断构建——与页面 slug 同口径处理
@@ -327,12 +376,6 @@ public sealed partial class TaxonomyService
             }
         };
     }
-
-    [GeneratedRegex(@"[^a-z0-9\u4e00-\u9fff\-]")]
-    private static partial Regex SlugInvalidCharsRegex();
-
-    [GeneratedRegex(@"-+")]
-    private static partial Regex MultipleHyphensRegex();
 }
 
 /// <summary>
