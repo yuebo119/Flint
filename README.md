@@ -76,8 +76,8 @@ Hugo 主题兼容；`engine = auto` 按模板扩展名自动路由，同一站�
 
 **构建性能** —— 万页冷构建 2.8 秒（Hugo 0.172 的 0.58 倍，11 款 SSG 同窗矩阵
 最快），增量构建 64ms（500 页站、单文件变更、进程内套件）、由依赖图驱动
-只重建受影响页面；`--cache` 持久内容缓存让重复构建总耗时再降 59%，产物
-逐字节一致。
+只重建受影响页面；持久缓存默认开启，重复构建跳过未变化文件的读盘、
+资产重编码与产物写盘（万页 3.30s → 0.46s，2026-12-09 本地实测），产物逐字节一致。
 
 **Hugo 主题直接迁移** —— lookup order / 渲染钩子 / 短码 API / 命名空间
 函数全对齐；ThemeMigrator 以 AST 级转换 Go template，无法判定的语义亮
@@ -258,7 +258,8 @@ posts 生效，`layouts/blog/` 按 front matter `type` 路由：
 `src/Flint.Core/Templates/PageTemplateCandidates.cs`。
 
 主题目录的构建行为：`layouts/`（含短码、渲染钩子）按序回退站点覆盖；
-`static/`、`assets/` 合并进输出（`static/css/a.css` → `public/css/a.css`）；
+`static/` 原样拷贝进输出（`static/css/a.css` → `public/css/a.css`，对齐 Hugo：
+不解码重编码、不压缩），`assets/` 走资源处理管线；
 `content/` 站点优先主题补缺；`config/_default/params.*` 与 `theme.toml
 [params]` 作默认值、站点深覆盖；`archetypes/`、`data/`、`i18n/` 同规则
 回退。主题自带 `404.html`/`robots.txt`/`rss.xml`/`sitemap.xml` 时以模板
@@ -328,13 +329,13 @@ enableGitInfo = true                # 启用 date: ":git"
 
 **构建选项**：`--source/-s`（默认 `.`）、`--output/-o`（默认取站点配置
 `publishDir`，未配置则 `public`）、
-`--minify/-m`、`--drafts/-D`、`--future/-F`、`--clean`、`--cache`
-（持久内容缓存，重复构建跳过未变化文件的读盘）、`--verbose/-v`、
+`--minify/-m`、`--drafts/-D`、`--future/-F`、`--clean`、`--no-cache`
+（关闭默认开启的持久缓存）、`--verbose/-v`、
 `--missing-layout`（`error`/`skip`，默认 error）。
 
 **服务器选项**：`--port/-p`（1313）、`--host`（localhost）、`--open`（默认
 true）、`--livereload/-l`（默认 true）、`--drafts/-D`（默认 true）、
-`--cache`（与 build 同址同语义）、`--source/-s`（`.`）。
+`--no-cache`（与 build 同语义，默认开启持久缓存）、`--source/-s`（`.`）。
 
 ---
 
@@ -391,8 +392,8 @@ Markdown 解析 229k 文件/秒 · 模板渲染 Scriban 54k / Fluid 175k 页/秒
 
 - Fluid 主力引擎上线：渲染吞吐为 Scriban 的 **3.2** 倍（进程内对拍 175k vs
   54k 页/秒，2026-10-27）。
-- 持久内容缓存 `--cache`：14,622 页站重复构建总耗时 **-59%**，产物逐字节
-  一致（2026-10-22 本地实测）。
+- 持久内容缓存：14,622 页站重复构建总耗时 **-59%**，产物逐字节
+  一致（2026-10-22 本地实测；0.4.2 起默认开启，`--no-cache` 关闭）。
 - 增量构建按词条裁剪分类页：改 front matter 标签的增量构建 **16.5s →
   3.8s**（2026-10-27）；热重建跳过空操作目录创建，总时长再降约 7.7%。
 - 同期 vs Hugo：万页比值 **0.81x → 0.56x**（Scriban 臂同口径；Fluid 臂
@@ -472,9 +473,9 @@ Dart Sass，装好 sass 或设 `FLINT_SASS` 指向可执行文件。
 增量构建不受此限：改 front matter 标签的热重建约 3.8 秒。
 
 **重复构建还能更快吗？**
-`build --cache` 开启持久内容缓存：未变化文件免读盘、未变化产物免写盘，
-14.6k 页站重复构建总耗时再降 59%，产物逐字节一致；`--clean` 全量重建
-时自动绕过缓存。
+持久缓存默认开启：未变化文件免读盘、资产免重编码、未变化产物免写盘，
+万页重复构建 3.30s → 0.46s（2026-12-09 实测），产物逐字节一致；`--no-cache`
+关闭，`--clean` 全量重建时自动绕过写盘跳过。
 
 **该用 Fluid 还是 Scriban？**
 新站点默认 Fluid（Liquid 语法，渲染吞吐约为 Scriban 的 3 倍）；
