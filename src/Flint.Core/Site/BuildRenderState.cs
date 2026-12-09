@@ -57,6 +57,61 @@ internal sealed class BuildRenderState
     /// 故由站点渲染入口统一登记
     /// </summary>
     public SiteContext? CurrentSite { get; set; }
+
+    /// <summary>
+    /// 站点页面查找索引（B4.3 PageSiteIndex）：路径 → 页面、kind|名 → 页面、
+    /// home 引用。由 <see cref="BuildRenderStateAccess.SetCurrentSitePages"/> 一次
+    /// 构建（O(N)），让 .GetPage / .Parent 链从逐页线性扫描降为查表
+    /// </summary>
+    public PageLookupIndex? PageIndex { get; set; }
+}
+
+/// <summary>
+/// 站点页面查找索引（B4.3）：归一化 relPermalink → 页面；kind|末段名 → 页面。
+/// 同键先到先得（与原"线性查找返回第一个匹配"语义一致）
+/// </summary>
+internal sealed class PageLookupIndex
+{
+    /// <summary>归一化路径（去尾斜杠、小写无关比较）→ 页面</summary>
+    public Dictionary<string, PageContext> ByPath { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>kind|末段名 → 页面（.GetPage "section" "posts"）</summary>
+    public Dictionary<string, PageContext> ByKindName { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>home 页（.Parent 链末端；无 home 为 null）</summary>
+    public PageContext? Home { get; set; }
+
+    public static PageLookupIndex Build(IReadOnlyList<PageContext> pages)
+    {
+        var index = new PageLookupIndex();
+        foreach (var page in pages)
+        {
+            if (string.Equals(page.Kind, "home", StringComparison.OrdinalIgnoreCase) && index.Home is null)
+            {
+                index.Home = page;
+            }
+
+            var rel = page.RelPermalink;
+            if (string.IsNullOrEmpty(rel))
+            {
+                continue;
+            }
+
+            var key = rel.TrimEnd('/');
+            if (key.Length == 0)
+            {
+                key = "/";
+            }
+            index.ByPath.TryAdd(key, page);
+
+            var name = key.Length <= 1 ? "" : key[(key.LastIndexOf('/') + 1)..];
+            if (name.Length > 0 && !string.IsNullOrEmpty(page.Kind))
+            {
+                index.ByKindName.TryAdd($"{page.Kind}|{name}", page);
+            }
+        }
+        return index;
+    }
 }
 
 /// <summary>
@@ -87,7 +142,15 @@ internal static class BuildRenderStateAccess
     public static void BeginBuildScope() => BuildScope.Value = new BuildRenderState();
 
     /// <summary>登记当前构建的全量站点页面（站点渲染开始时调用）</summary>
-    public static void SetCurrentSitePages(IReadOnlyList<PageContext> pages) => Scope.CurrentSitePages = pages;
+    public static void SetCurrentSitePages(IReadOnlyList<PageContext> pages)
+    {
+        Scope.CurrentSitePages = pages;
+        // B4.3：索引随页面集合登记一次构建（O(N)），.GetPage/.Parent 查表
+        Scope.PageIndex = PageLookupIndex.Build(pages);
+    }
+
+    /// <summary>取当前构建的页面索引（未登记页面集时为 null）</summary>
+    public static PageLookupIndex? GetPageIndex() => Scope.PageIndex;
 
     /// <summary>取当前构建的全量站点页面（未登记时为 null）</summary>
     public static IReadOnlyList<PageContext>? GetCurrentSitePages() => Scope.CurrentSitePages;

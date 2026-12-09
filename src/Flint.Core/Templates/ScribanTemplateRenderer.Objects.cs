@@ -506,6 +506,42 @@ public sealed partial class ScribanTemplateRenderer
                 var chain = new List<FlintPageContext>();
                 var selfRel = _page.RelPermalink ?? "/";
                 var allPages = _siteAllPages ?? ScribanTemplateRenderer.CurrentSitePages;
+
+                // B4.3：页面索引快路径——逐级截断路径查表（O(深度)），
+                // 原实现每页对全站页面做 Where 扫描（N 页即 O(N²)）。
+                // 仅在闭包页面集与当前构建全量集同一引用时启用（否则走旧扫描）
+                var pageIndex = Flint.Core.Site.BuildRenderStateAccess.GetPageIndex();
+                if (pageIndex is not null &&
+                    ReferenceEquals(allPages, ScribanTemplateRenderer.CurrentSitePages) &&
+                    !string.Equals(_page.Kind, "home", StringComparison.OrdinalIgnoreCase))
+                {
+                    var rel = selfRel.TrimEnd('/');
+                    while (rel.Length > 1)
+                    {
+                        var cut = rel.LastIndexOf('/');
+                        if (cut < 0)
+                        {
+                            break;
+                        }
+                        rel = rel[..cut];
+                        if (rel.Length == 0)
+                        {
+                            break;
+                        }
+                        if (pageIndex.ByPath.TryGetValue(rel, out var ancestor) &&
+                            !ReferenceEquals(ancestor, _page) &&
+                            ancestor.Kind is "section" or "taxonomy")
+                        {
+                            chain.Add(ancestor);
+                        }
+                    }
+                    if (pageIndex.Home is { } homePage)
+                    {
+                        chain.Add(homePage);
+                    }
+                    return _containerChain = chain;
+                }
+
                 if (allPages is not null &&
                     !string.Equals(_page.Kind, "home", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1632,15 +1668,44 @@ public sealed partial class ScribanTemplateRenderer
             var staticPages = ScribanTemplateRenderer.CurrentSitePages;
             var first = pages;
             var second = staticPages is null || ReferenceEquals(staticPages, pages) ? null : staticPages;
+            // B4.3：当前构建页面集合走索引查表；闭包集合与它不同集时仍走线性
+            // 查找（快照语义保持）
+            var pageIndex = Flint.Core.Site.BuildRenderStateAccess.GetPageIndex();
 
-            FlintPageContext? found = first is { Count: > 0 } ? Search(first, a0, a1) : null;
-            found ??= second is { Count: > 0 } ? Search(second, a0, a1) : null;
+            FlintPageContext? found = null;
+            if (pageIndex is not null && ReferenceEquals(first, staticPages))
+            {
+                found = QueryIndex(pageIndex, a0, a1);
+            }
+            // 索引未命中回退线性查找：子路径构建的 GetPage 接受内容根路径
+            //（"posts" 对 /blog/posts），归一化键覆盖不到时必须保持原语义
+            if (found is null && first is { Count: > 0 })
+            {
+                found = Search(first, a0, a1);
+            }
+            if (found is null && second is { Count: > 0 })
+            {
+                found = Search(second, a0, a1);
+            }
             // 最后查分类/词条查找注册表：词条页在第 9 构建阶段才渲染，列表模板
             // （loveit 的 summary 按 "/categories/xxx"、"/tags/xxx" 查找）执行时它们
             // 还不在任何页面列表里。注册表由第 7 阶段用分类数据预建（最小投影）
             found ??= SearchTaxonomyLookup(a0, a1);
 
             return found is null ? null : CreatePageObject(found);
+        }
+
+        /// <summary>索引查询（B4.3）：a1 非空按 kind|名；否则按归一化路径</summary>
+        private static FlintPageContext? QueryIndex(
+            Flint.Core.Site.PageLookupIndex index, string a0, string? a1)
+        {
+            if (a1 is not null)
+            {
+                return index.ByKindName.TryGetValue($"{a0}|{a1}", out var byKind) ? byKind : null;
+            }
+
+            var key = a0.Trim().Trim('/');
+            return index.ByPath.TryGetValue(key.Length == 0 ? "/" : key, out var byPath) ? byPath : null;
         }
 
         /// <summary>
