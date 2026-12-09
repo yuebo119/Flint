@@ -381,6 +381,9 @@ public sealed partial class SiteBuilder
                         taxonomies, siteContext, config, options, errors, cancellationToken,
                         templateChanges.Count > 0 ? null : changedTerms)
                         : [];
+                // B1.4：无论本次是否重产分类页，都按当前 taxonomy 全集刷新输出集合，
+                // 清理消失词条与分页缩减留下的陈旧产物
+                RefreshTaxonomyOutputsAndCleanStale(taxonomies, config, options);
                 Phase("3.渲染+分类页");
 
                 await WriteOutputAsync(renderedPages, taxonomyPagesIncremental, [], options, warnings, cancellationToken);
@@ -565,6 +568,126 @@ public sealed partial class SiteBuilder
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// 上轮 term/taxonomy 列表页的输出集合（key = 首屏 permalink → 输出路径集合）。
+    /// 增量路径据此清理"消失的词条页"与"分页缩减后的多余 /page/N/"（B1.4/D07）：
+    /// 原实现删除最后一篇带某 tag 的文章后 /tags/x/ 永久残留；分页由 5 页降为 3 页
+    /// 时 /page/4、/page/5 不清理
+    /// </summary>
+    private Dictionary<string, HashSet<string>> _lastTaxonomyOutputs = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 以当前 taxonomy 数据刷新输出集合，并删除陈旧产物（B1.4）。全量构建与增量
+    /// 渲染子集都调用：集合是全集的推导（与本次渲染了哪些页无关），所以增量裁剪
+    /// 不会误删未重产的词条页
+    /// </summary>
+    private void RefreshTaxonomyOutputsAndCleanStale(
+        TaxonomyCollection taxonomies, SiteConfig config, BuildOptions options)
+    {
+        var current = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var taxonomyService = new TaxonomyService(config.BaseURL, TaxonomyService.FromConfigured(config.Taxonomies));
+        foreach (var (taxonomyName, terms) in taxonomies.Taxonomies)
+        {
+            // Permalink 是绝对 URL（TaxonomyService 以 baseUrl 前缀生成）；
+            // 输出路径计算必须用站点相对形式（/tags/x/），否则路径被当成
+            // "public/https://example.com/tags/x/" 的嵌套目录
+            var listPermalink = ToRelPermalink(
+                taxonomyService.GenerateTaxonomyListPermalink(taxonomyName), config.BaseURL);
+            current[listPermalink] = BuildPaginationOutputSet(
+                listPermalink, terms.Count, config, options);
+            foreach (var term in terms)
+            {
+                if (string.IsNullOrEmpty(term.Permalink))
+                {
+                    continue; // 无 permalink 的术语不产出页面，无从清理
+                }
+                var termRelPermalink = ToRelPermalink(term.Permalink, config.BaseURL);
+                current[termRelPermalink] = BuildPaginationOutputSet(
+                    termRelPermalink, term.Pages.Count, config, options);
+            }
+        }
+
+        foreach (var (key, oldSet) in _lastTaxonomyOutputs)
+        {
+            if (current.TryGetValue(key, out var newSet))
+            {
+                foreach (var stale in oldSet.Where(p => !newSet.Contains(p)))
+                {
+                    DeleteStaleOutput(stale, options.OutputPath);
+                }
+            }
+            else
+            {
+                // 词条消失：首屏与全部分页页一并删除
+                foreach (var stale in oldSet)
+                {
+                    DeleteStaleOutput(stale, options.OutputPath);
+                }
+            }
+        }
+
+        _lastTaxonomyOutputs = current;
+    }
+
+    /// <summary>绝对 URL → 站点相对 permalink（剥 BaseURL；非本站绝对 URL 取 AbsolutePath）</summary>
+    private static string ToRelPermalink(string permalink, string baseUrl)
+    {
+        var trimmedBase = baseUrl.TrimEnd('/');
+        if (trimmedBase.Length > 0 &&
+            permalink.StartsWith(trimmedBase, StringComparison.OrdinalIgnoreCase))
+        {
+            var rel = permalink[trimmedBase.Length..];
+            return rel.Length == 0 ? "/" : rel;
+        }
+        return Uri.TryCreate(permalink, UriKind.Absolute, out var uri) ? uri.AbsolutePath : permalink;
+    }
+
+    private HashSet<string> BuildPaginationOutputSet(
+        string permalink, int itemCount, SiteConfig config, BuildOptions options)
+    {
+        var set = new HashSet<string>(OutputPathComparer)
+        {
+            GetOutputPath(permalink, options.OutputPath)
+        };
+        if (string.IsNullOrEmpty(permalink))
+        {
+            return set;
+        }
+
+        // 上轮该页曾产出分页 → 沿用"模板调用过分页"的判定；数据本身多页时也纳入
+        var hadPagination = _lastTaxonomyOutputs.TryGetValue(permalink, out var previous) &&
+            previous.Any(p => p.Contains($"/{config.PaginatePath}/", StringComparison.OrdinalIgnoreCase));
+        var totalPages = Math.Max(1,
+            (int)Math.Ceiling(itemCount / (double)Math.Max(1, config.Paginate)));
+        if (hadPagination || totalPages > 1)
+        {
+            var baseUrl = permalink.TrimEnd('/');
+            set.Add(GetOutputPath($"{baseUrl}/{config.PaginatePath}/1/", options.OutputPath));
+            for (var n = 2; n <= totalPages; n++)
+            {
+                set.Add(GetOutputPath($"{baseUrl}/{config.PaginatePath}/{n}/", options.OutputPath));
+            }
+        }
+        return set;
+    }
+
+    private static void DeleteStaleOutput(string outputPath, string outputRoot)
+    {
+        if (!File.Exists(outputPath))
+        {
+            return;
+        }
+        try
+        {
+            File.Delete(outputPath);
+            PruneEmptyDirectories(outputPath, outputRoot);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 单文件清理失败不放大为构建失败（下一个全量构建仍会覆盖）
+        }
     }
 
     /// <summary>

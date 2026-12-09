@@ -239,6 +239,9 @@ public sealed partial class SiteBuilder : ISiteBuilder
             // 9. 生成分类页面
             var taxonomyPages = await GenerateTaxonomyPagesAsync(
                 taxonomies, siteContext, config, options, errors, cancellationToken);
+            // B1.4：全量构建同样刷新分类输出集合并清理陈旧产物（--clean 之外的
+            // 残留词条页/多余分页页在写盘跳过下不会被覆盖，只能显式删除）
+            RefreshTaxonomyOutputsAndCleanStale(taxonomies, config, options);
             Phase("9.分类页");
 
             // 10. 汇合资产路（T4.2：与阶段 8 并行启动，此处只等剩余部分）
