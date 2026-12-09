@@ -48,14 +48,16 @@ public sealed class ModuleManagerSourceTests : IDisposable
         var descriptor = await _manager.GetAsync(source);
 
         // Assert
-        descriptor.Name.Should().Be("t-local");
-        var installed = Path.Combine(_testDir, "themes", "t-local", "theme.toml");
-        File.Exists(installed).Should().BeTrue("模块应复制到 themes/<name>");
-        File.Exists(Path.Combine(_testDir, "themes", "t-local", "layouts", "single.html"))
+        descriptor.Name.Should().Be("t-local", "自述名保留供展示");
+        // 目录名取安装来源（源目录名），与自述名解耦：真实主题的自述名含空格，
+        // 当目录名既过不了文件名校验，也会与 zip/git 安装形态落到不同目录
+        var installed = Path.Combine(_testDir, "themes", "src-theme", "theme.toml");
+        File.Exists(installed).Should().BeTrue("模块应复制到 themes/<源目录名>");
+        File.Exists(Path.Combine(_testDir, "themes", "src-theme", "layouts", "single.html"))
             .Should().BeTrue("主题文件应完整复制");
         File.Exists(Path.Combine(_testDir, "Flint.lock")).Should().BeTrue("lockfile 应写入");
         File.ReadAllText(Path.Combine(_testDir, "Flint.lock"))
-            .Should().Contain("t-local").And.Contain("local");
+            .Should().Contain("src-theme").And.Contain("local");
     }
 
     [Fact]

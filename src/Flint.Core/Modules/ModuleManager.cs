@@ -80,7 +80,7 @@ public sealed partial class ModuleManager : IDisposable
         var modulePath = Path.Combine(_modulesPath, repo);
         var sha256 = await DownloadModuleAsync(owner, repo, version, modulePath, repo, cancellationToken);
         var descriptor = await ReadModuleDescriptorAsync(modulePath, cancellationToken);
-        await UpdateLockFileAsync(repo, descriptor, version, sha256, cancellationToken);
+        await UpdateLockFileAsync(repo, descriptor, version, sha256, $"{owner}/{repo}", cancellationToken);
 
         // 成功回执里的版本必须是**实际安装版本**（lockfile 记录值），不是 theme.toml
         // 自述版本：第三方主题的 theme.toml 普遍只有 [version].min，读出来是默认
@@ -111,17 +111,19 @@ public sealed partial class ModuleManager : IDisposable
         }
 
         var descriptor = await ReadModuleDescriptorAsync(sourcePath, ct);
-        ValidateModuleName(descriptor.Name);
-        var modulePath = Path.Combine(_modulesPath, descriptor.Name);
+        // 目录名取来源（本地目录名），不取自述名：详见 DeriveInstallName
+        var installName = DeriveInstallName(sourcePath);
+        ValidateModuleName(installName);
+        var modulePath = Path.Combine(_modulesPath, installName);
         if (Directory.Exists(modulePath))
         {
-            throw new InvalidOperationException($"模块已存在: {descriptor.Name}（先 remove 再安装）");
+            throw new InvalidOperationException($"模块已存在: {installName}（先 remove 再安装）");
         }
 
         Directory.CreateDirectory(_modulesPath);
         CopyDirectory(sourcePath, modulePath);
         var verified = await ReadModuleDescriptorAsync(modulePath, ct);
-        await UpdateLockFileAsync(descriptor.Name, verified, "local", "local", ct);
+        await UpdateLockFileAsync(installName, verified, "local", "local", "local", ct);
         return verified;
     }
 
@@ -157,11 +159,13 @@ public sealed partial class ModuleManager : IDisposable
             }
 
             var descriptor = await ReadModuleDescriptorAsync(tempDir, ct);
-            ValidateModuleName(descriptor.Name);
-            var modulePath = Path.Combine(_modulesPath, descriptor.Name);
+            // 目录名取仓库名（与 zip 安装形态一致），不取自述名：详见 DeriveInstallName
+            var installName = DeriveInstallName(gitUrl);
+            ValidateModuleName(installName);
+            var modulePath = Path.Combine(_modulesPath, installName);
             if (Directory.Exists(modulePath))
             {
-                throw new InvalidOperationException($"模块已存在: {descriptor.Name}（先 remove 再安装）");
+                throw new InvalidOperationException($"模块已存在: {installName}（先 remove 再安装）");
             }
 
             Directory.CreateDirectory(_modulesPath);
@@ -182,7 +186,7 @@ public sealed partial class ModuleManager : IDisposable
             {
             }
             var verified = await ReadModuleDescriptorAsync(modulePath, ct);
-            await UpdateLockFileAsync(descriptor.Name, verified, refName ?? headSha, headSha, ct);
+            await UpdateLockFileAsync(installName, verified, refName ?? headSha, headSha, gitUrl, ct);
             return verified;
         }
         finally
@@ -318,16 +322,28 @@ public sealed partial class ModuleManager : IDisposable
 
         // 已安装版本以 lockfile 为准（theme.toml 里的是主题自述版本，不是安装版本）
         var installedVersion = await GetLockVersionAsync(moduleName, cancellationToken);
+        var lockSource = await GetLockSourceAsync(moduleName, cancellationToken);
 
-        // 本地路径安装（lockfile 记 version=local）没有远端源可拉取：给出明确指引，
-        // 不让 ParseRepository 对空 repository 报"无效的仓库格式"（信息截断且无原因说明）
-        if (installedVersion is "local")
+        // 本地路径安装（lockfile 记 version=local，新 lockfile 另记 source=local）没有远端源
+        if (installedVersion is "local" || string.Equals(lockSource, "local", StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
                 $"模块 {moduleName} 为本地路径安装，无远端源，不支持 update。请先 mod remove {moduleName} 再用 mod get <新本地路径> 重新安装");
         }
 
-        var (owner, repo) = ParseRepository(descriptor.Repository);
+        // git 来源（git URL / file:// / *.git）：重新 clone 后整树替换，HEAD 即最新。
+        // 这条分支此前走不通——它按 theme.toml 的 repository 字段解析 owner/repo，
+        // 而真实主题该字段常为空，于是报"无效的仓库格式"（2026-12-09 修正）
+        var gitUrl = ResolveGitSource(lockSource, descriptor.Repository);
+        if (gitUrl is not null)
+        {
+            await ReinstallFromGitAsync(gitUrl, moduleName, version, cancellationToken);
+            return;
+        }
+
+        // Releases 来源：theme.toml 缺 repository 时回落到 lockfile 记的 owner/repo
+        var repository = descriptor.Repository.Length > 0 ? descriptor.Repository : lockSource ?? "";
+        var (owner, repo) = ParseRepository(repository);
         version ??= await GetLatestVersionAsync(owner, repo, cancellationToken);
         if (version == installedVersion)
         {
@@ -336,7 +352,108 @@ public sealed partial class ModuleManager : IDisposable
 
         var sha256 = await DownloadModuleAsync(owner, repo, version, modulePath, moduleName, cancellationToken);
         var newDesc = new ModuleDescriptor { Name = descriptor.Name, Version = version, Repository = descriptor.Repository };
-        await UpdateLockFileAsync(moduleName, newDesc, version, sha256, cancellationToken);
+        await UpdateLockFileAsync(moduleName, newDesc, version, sha256, $"{owner}/{repo}", cancellationToken);
+    }
+
+    /// <summary>从 lockfile 的 source 与 theme.toml 的 repository 里挑出 git 形态的来源</summary>
+    private static string? ResolveGitSource(string? lockSource, string descriptorRepository)
+    {
+        foreach (var candidate in new[] { lockSource, descriptorRepository })
+        {
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                continue;
+            }
+
+            if (candidate.Contains("://", StringComparison.Ordinal) ||
+                candidate.EndsWith(".git", StringComparison.OrdinalIgnoreCase))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// git 来源的 update：重新 clone 到临时目录后整树替换。git 没有按主题增量更新的语义，
+    /// --depth 1 的 HEAD 就是最新可用内容；refName 给定时切到该 ref。
+    /// </summary>
+    private async ValueTask ReinstallFromGitAsync(string gitUrl, string moduleName, string? refName, CancellationToken ct)
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"flint-mod-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            ValidateGitValue("git 仓库地址", gitUrl);
+            if (refName is not null)
+            {
+                ValidateGitValue("git ref", refName);
+            }
+
+            var cloneArgs = new List<string> { "clone", "--depth", "1", "--quiet" };
+            if (refName is not null)
+            {
+                cloneArgs.Add("--branch");
+                cloneArgs.Add(refName);
+            }
+
+            cloneArgs.Add(gitUrl);
+            cloneArgs.Add(tempDir);
+            var (code, output, error) = await RunGitAsync(cloneArgs, ct);
+            if (code != 0)
+            {
+                throw new InvalidOperationException($"git clone 失败（{gitUrl}@{refName ?? "默认分支"}）: {error}{output}");
+            }
+
+            var modulePath = Path.Combine(_modulesPath, moduleName);
+            TryDeleteDirectory(modulePath);
+            Directory.CreateDirectory(_modulesPath);
+            CopyDirectory(tempDir, modulePath);
+
+            var headSha = "unknown";
+            try
+            {
+                var (_, shaOut, _) = await RunGitAsync(["-C", tempDir, "rev-parse", "HEAD"], ct);
+                var trimmed = shaOut.Trim();
+                if (trimmed.Length > 0)
+                {
+                    headSha = trimmed[..Math.Min(12, trimmed.Length)];
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+
+            var verified = await ReadModuleDescriptorAsync(modulePath, ct);
+            await UpdateLockFileAsync(moduleName, verified, refName ?? headSha, headSha, gitUrl, ct);
+        }
+        finally
+        {
+            TryDeleteDirectory(tempDir);
+        }
+    }
+
+    private async Task<string?> GetLockSourceAsync(string moduleName, CancellationToken ct)
+    {
+        if (!File.Exists(_lockFilePath))
+        {
+            return null;
+        }
+
+        var content = await File.ReadAllTextAsync(_lockFilePath, ct);
+        if (TomlynCompat.TryParseTable(content) is not TomlTable lockData)
+        {
+            return null;
+        }
+
+        if (lockData.TryGetValue(moduleName, out var entry) && entry is TomlTable table &&
+            table.TryGetValue("source", out var source))
+        {
+            return source?.ToString();
+        }
+
+        return null;
     }
 
     public async ValueTask<IReadOnlyList<ModuleDescriptor>> ListAsync(CancellationToken cancellationToken = default)
@@ -434,6 +551,54 @@ public sealed partial class ModuleManager : IDisposable
         {
             throw new ArgumentException($"无效的模块名: {moduleName}");
         }
+    }
+
+    /// <summary>
+    /// 由安装来源推导安装目录名。目录名即身份（<c>theme = "&lt;目录名&gt;"</c>、lockfile
+    /// 键、remove/update 目标共用），不能取 theme.toml 的自述名：真实 Hugo 主题普遍写
+    /// 人类可读名（"Ananke Theme for Hugo"），含空格与大写，既过不了文件名安全校验，
+    /// 也会让 zip/git 两种安装形态落到不同目录（2026-12-09 修正）。
+    /// </summary>
+    private static string DeriveInstallName(string source)
+    {
+        string baseName;
+        if (Directory.Exists(source))
+        {
+            baseName = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(source)));
+        }
+        else
+        {
+            var trimmed = source.TrimEnd('/');
+            if (trimmed.EndsWith(".git", StringComparison.OrdinalIgnoreCase))
+            {
+                trimmed = trimmed[..^4];
+            }
+
+            var separator = trimmed.LastIndexOfAny(['/', ':']);
+            baseName = separator >= 0 ? trimmed[(separator + 1)..] : trimmed;
+        }
+
+        return SanitizeName(baseName);
+    }
+
+    /// <summary>把来源名规范成安全文件名段：非法字符折叠为单连字符，保留大小写与已有分隔符</summary>
+    private static string SanitizeName(string name)
+    {
+        var sb = new StringBuilder(name.Length);
+        foreach (var ch in name)
+        {
+            if (char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or '.')
+            {
+                sb.Append(ch);
+            }
+            else if (sb.Length > 0 && sb[^1] != '-')
+            {
+                sb.Append('-');
+            }
+        }
+
+        var sanitized = sb.ToString().Trim('-', '.');
+        return sanitized.Length > 0 ? sanitized : "module";
     }
 
     private static (string owner, string repo) ParseRepository(string repository)
@@ -726,7 +891,7 @@ public sealed partial class ModuleManager : IDisposable
         return array.Select(v => v?.ToString() ?? "").Where(s => s.Length > 0).ToArray();
     }
 
-    private async Task UpdateLockFileAsync(string lockKey, ModuleDescriptor descriptor, string installedVersion, string sha256, CancellationToken ct)
+    private async Task UpdateLockFileAsync(string lockKey, ModuleDescriptor descriptor, string installedVersion, string sha256, string source, CancellationToken ct)
     {
         var lockData = new TomlTable();
         if (File.Exists(_lockFilePath))
@@ -748,7 +913,10 @@ public sealed partial class ModuleManager : IDisposable
         {
             ["version"] = installedVersion,
             ["repository"] = descriptor.Repository,
-            ["sha256"] = sha256
+            ["sha256"] = sha256,
+            // 安装来源（git URL / owner-repo / local）：update 靠它决定从哪拉取。
+            // 不能指望 theme.toml 的 repository 字段——真实主题常留空
+            ["source"] = source
         };
         lockData[lockKey] = moduleEntry;
 
