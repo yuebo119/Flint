@@ -72,6 +72,9 @@ public sealed partial class SiteBuilder
         // 缓存文件可能被用户提交进仓库（历史重写教训：绝对路径泄露家目录）
         var sourceRoot = Path.GetFullPath(sourcePath) + Path.DirectorySeparatorChar;
         var blobEntries = new ConcurrentBag<(string RelPath, long MtimeTicks, ReadOnlyMemory<byte> Content)>();
+        // 本轮存活条目路径（B5.7/D40）：追加式写入需要知道条目集是否缩小，
+        // 缩小（删除文件）时全量重写以清理陈旧条目
+        var livePaths = new ConcurrentBag<string>();
 
         var results = new ConcurrentBag<ParsedContent>();
 
@@ -85,7 +88,9 @@ public sealed partial class SiteBuilder
                 var mtimeTicks = entry.MtimeUtc.UtcTicks;
                 if (store.TryGet(relPath, mtimeTicks, (int)entry.Size, out var cached))
                 {
-                    blobEntries.Add((relPath, mtimeTicks, cached));
+                    // B5.7/D40：命中条目已在 blob 里，不进入待写集合——
+                    // 追加式写入只写未命中条目，避免重复记录；仅记存活路径
+                    livePaths.Add(relPath);
                     return ValueTask.FromResult(cached);
                 }
                 anyMiss = true;
@@ -102,6 +107,7 @@ public sealed partial class SiteBuilder
                 if (relPath is not null)
                 {
                     blobEntries.Add((relPath, mtimeTicks, bytes));
+                    livePaths.Add(relPath);
                 }
                 return bytes;
             }
@@ -128,7 +134,7 @@ public sealed partial class SiteBuilder
                     };
                     await ParseOneAsync(file, results, ct);
                 });
-            SaveCacheIfDirty(blobPath, store, entries.Length, anyMiss, blobEntries, warnings);
+            SaveCacheIfDirty(blobPath, store, entries.Length, anyMiss, blobEntries, livePaths, warnings);
             return [.. results];
         }
 
@@ -167,7 +173,7 @@ public sealed partial class SiteBuilder
         await producer;
         await Task.WhenAll(consumers);
 
-        SaveCacheIfDirty(blobPath, store, entries.Length, anyMiss, blobEntries, warnings);
+        SaveCacheIfDirty(blobPath, store, entries.Length, anyMiss, blobEntries, livePaths, warnings);
         return [.. results];
 
         // 单文件解析+缓存（与原 ParseContentsAsync 消费者体同逻辑）：
@@ -332,6 +338,7 @@ public sealed partial class SiteBuilder
         int entryCount,
         bool anyMiss,
         ConcurrentBag<(string RelPath, long MtimeTicks, ReadOnlyMemory<byte> Content)> blobEntries,
+        ConcurrentBag<string> livePaths,
         ConcurrentBag<BuildWarning> warnings)
     {
         if (blobPath is null || store is null)
@@ -345,7 +352,36 @@ public sealed partial class SiteBuilder
 
         try
         {
-            store.Save(blobPath, blobEntries);
+            // B5.7/D40：条目集缩小（删除文件）时必须全量重写，否则陈旧条目
+            // 留在追加式 blob 里；未命中条目的内容优先用本轮读到的字节
+            if (store.Count > entryCount)
+            {
+                var fresh = new Dictionary<string, (long MtimeTicks, ReadOnlyMemory<byte> Content)>(StringComparer.Ordinal);
+                foreach (var (relPath, mtimeTicks, content) in blobEntries)
+                {
+                    fresh[relPath] = (mtimeTicks, content);
+                }
+
+                var merged = new List<(string RelPath, long MtimeTicks, ReadOnlyMemory<byte> Content)>(entryCount);
+                foreach (var relPath in livePaths.Distinct(StringComparer.Ordinal))
+                {
+                    if (fresh.TryGetValue(relPath, out var item))
+                    {
+                        merged.Add((relPath, item.MtimeTicks, item.Content));
+                    }
+                    else if (store.TryGetEntry(relPath, out var archived))
+                    {
+                        merged.Add((relPath, archived.MtimeTicks, archived.Content));
+                    }
+                }
+
+                store.Save(blobPath, merged);
+                return;
+            }
+
+            // 追加式：单文件保存从重写 MB 级全量降到写变化量；文件超过
+            // 活跃内容两倍时内部自动压缩
+            store.AppendOrCompact(blobPath, blobEntries);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
