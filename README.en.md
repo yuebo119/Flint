@@ -22,33 +22,31 @@ delivered as a NativeAOT single file.
 
 ---
 
-**10k-page cold-build matrix (11 engines, 2026-11-20, full-protocol run)**
+**10k-page cold-build matrix (11 engines, 2026-12-09, full-protocol run)**
 
 | Rank | Engine (version) | 10k cold-build median | vs fastest | Language | Peak RSS (MB) |
 | --: | --- | ---: | ---: | --- | ---: |
-| 1 | **Flint Fluid (0.4.0 AOT)** | **2350ms** | **1.00x** | C# (.NET 11) | **185** |
-| 2 | Flint Scriban (0.4.0 AOT) | 2568ms | 1.09x | C# (.NET 11) | 339 |
-| 3 | Zola 0.23.6 | 4090ms | 1.74x | Rust | 136 |
-| 4 | Hugo 0.170.1 | 4155ms | 1.77x | Go | 278 |
-| 5 | Eleventy 3.1.8 | 10144ms | 4.32x | JavaScript (Node) | 338 |
-| 6 | MkDocs 1.6.1 (pruned nav) | 11867ms | 5.05x | Python | 78 |
-| 7 | Jekyll 4.4.1 | 14540ms | 6.19x | Ruby | 163 |
-| 8 | Hexo 8.1.2 | 29798ms | 12.68x | JavaScript (Node) | 801 |
-| 9 | Astro 7.4.13 | 50316ms | 21.41x | TypeScript (Node) | 2291 |
-| 10 | VitePress 1.6.4 | 52595ms | 22.38x | TypeScript (Node) | 2998 |
-| 11 | Gatsby 5.16.1 | 68358ms | 29.09x | TypeScript (Node) | 1552 |
+| 1 | **Flint Fluid (0.4.1 AOT)** | **2832ms** | **1.00x** | C# (.NET 11) | **186** |
+| 2 | Flint Scriban (0.4.1 AOT) | 3121ms | 1.10x | C# (.NET 11) | 339 |
+| 3 | Hugo 0.172.0 | 4846ms | 1.71x | Go | 278 |
+| 4 | Zola 0.23.6 | 4988ms | 1.76x | Rust | 136 |
+| 5 | Eleventy 3.1.8 | 11014ms | 3.89x | JavaScript (Node) | 407 |
+| 6 | MkDocs 1.6.1 (pruned nav) | 13218ms | 4.67x | Python | 77 |
+| 7 | Jekyll 4.4.1 | 16473ms | 5.82x | Ruby | 159 |
+| 8 | Hexo 8.1.2 | 33964ms | 11.99x | JavaScript (Node) | 817 |
+| 9 | VitePress 1.6.4 | 65690ms | 23.19x | TypeScript (Node) | 3078 |
+| 10 | Astro 7.4.13 | 67042ms | 23.67x | TypeScript (Node) | 2279 |
+| 11 | Gatsby 5.16.1 | 71474ms | 25.23x | TypeScript (Node) | 1557 |
 
 Scope: identical 10,000-page corpus per arm, cold builds, median of 3
 rounds including process startup, single-window run on Windows 10 x64
-(0.3% CPU load before the run), ratios normalized to the fastest arm;
+(9.4% CPU load before the run), ratios normalized to the fastest arm;
 across machines only the ranking holds. Hugo merged `extended` into the
-single release line starting with 0.170.0. The Hexo arm is window-sensitive
-and has ranged 15.4s to 29.8s across runs with identical config, so its
-position is indicative only.
+single release line starting with 0.170.0.
 
-Checks: pre-run gate (13% CPU), per-round load recorded, every arm passed
-the "freshly generated" and body-sample checks. Per-round details in
-[benchmarks/REPORT.md](benchmarks/REPORT.md).
+Checks: per-round CPU load recorded (0.2% to 8.9%), every arm passed the
+"freshly generated" and body-sample checks, zero empty files. Full report:
+[results/run-20261209-164217.md](benchmarks/ssg-matrix/results/run-20261209-164217.md).
 
 Notes: MkDocs runs with a pruned nav (`nav` lists only the home page; all
 10k pages are still rendered); VitePress enables `metaChunk` and disables
@@ -80,8 +78,8 @@ carries Hugo theme compatibility. `engine = auto` routes by template
 extension, both can coexist in one site, and pure-Liquid sites never load
 Scriban.
 
-**Build performance** — 10k-page cold builds in 2.7s (0.48x Hugo, fastest
-of 14 SSGs in the same-window matrix); 64ms dependency-graph incrementals
+**Build performance** — 10k-page cold builds in 2.8s (0.58x Hugo 0.172, fastest
+of 11 SSGs in the same-window matrix); 64ms dependency-graph incrementals
 (500-page site, single-file change, in-process suite) rebuilding only
 affected pages; the `--cache` persistent content cache cuts repeat-build
 total time another 59% with byte-identical output.
@@ -366,20 +364,26 @@ true), `--source/-s` (`.`).
 
 | Corpus | Pages | Hugo | **Flint Scriban** | **Flint Fluid** |
 |------|------|-----:|--------------:|--------------:|
-| 10k synthetic (SsgBench) | 10,000 | 5179ms | **2909ms (0.56x)** | **2620ms (0.51x)** |
-| MDN Web Docs (Hugo-migrated corpus) | 14,621 | 8153ms | **4292ms (0.53x)** | — |
+| 10k synthetic (SsgBench) | 10,000 | 4568ms | **2679ms (0.59x)** | **2380ms** |
+| MDN Web Docs (Hugo-migrated corpus) | 14,621 | 4578ms | **4159ms (0.91x)** | — |
 
-The 10k ratio reproduces at 0.50-0.56x across three nights; the real MDN
-corpus sits at 0.53x. The Fluid arm runs a same-content `.liquid` twin of
-the synthetic corpus whose output is byte-identical to the Scriban arm
-(10,005 files, all hashes equal); MDN is a Hugo-migrated corpus
-(`.html` templates) with no Fluid arm.
+Both rows are from the 2026-12-09 same-window run (Hugo 0.172.0, multi-round
+median). The Fluid arm runs a same-content `.liquid` twin of the synthetic
+corpus whose output is byte-identical to the Scriban arm (10,005 files, all
+hashes equal); it measured 7.3% faster than the Scriban arm in the same round,
+and its Hugo ratio is omitted because the two station states were not
+equivalent. MDN is a Hugo-migrated corpus (`.html` templates) with no Fluid arm.
 
-The three-night figures above come from the 2026-10 collection window
-(Hugo 0.169.0). The matrix at the top of this section is the 2026-11-20
-same-window rerun across 11 engines (Hugo 0.170.1), where the same 10k
-corpus measures 4155ms / 2568ms / 2350ms. Ratios are quoted within their
-own window.
+The previous MDN figure (8153ms / 0.53x) came from the 2026-10 window. Re-running
+the same 0.169.0 binary on this corpus today measures 4877ms, so the cross-window
+difference is mostly machine state; within one window, 0.169.0 to 0.172.0 moves
+4877ms to 4446ms (about 9%), so the version upgrade is not the main factor.
+
+The matrix at the top of this document is collected by the ssg-matrix harness
+(11 engines, same window, 2026-12-09; the same 10k corpus measures
+4846ms / 3121ms / 2832ms); this table is collected by bench ssg. The two use
+different corpus generators and station configs, so absolute values cannot be
+carried across tables; each table's ratios hold only within that table.
 
 ### Theme Complexity Ladder (1000 pages × L1/L2/L3)
 
@@ -414,8 +418,9 @@ integration suite (1667 tests, run in full by nightly).
   (2026-10-27); hot rebuilds skip no-op directory creation, another ~7.7%
   off total time.
 - vs Hugo over the same period: the 10k ratio moved 0.81x → 0.56x (Scriban
-  arm, like-for-like; the Fluid arm at 0.51x), each ratio from its own
-  same-window interleaved run.
+  arm, like-for-like; the Fluid arm was at 0.51x in the 2026-10 window), each
+  ratio from its own same-window interleaved run; the current baseline is in
+  the performance table above (0.59x against Hugo 0.172).
 
 Optimization ledger and tooling: `docs/PERFORMANCE-OPTIMIZATION.md` and
 `.ai/perf-ledger.md`.
@@ -428,7 +433,7 @@ Optimization ledger and tooling: `docs/PERFORMANCE-OPTIMIZATION.md` and
 |---|---|---|---|---|---|---|
 | Runtime | **C# / .NET 11+, AOT single-file app** | Go single binary | Node + dep tree | Node + dep tree | Ruby + gems | Node + dep tree |
 | Template system | **Fluid/Liquid (primary for new sites) + Scriban (Hugo theme compatibility)** | Go template (deliberately restricted) | UI components (React/Vue/Svelte…) | Multi-engine (Liquid/Nunjucks/EJS…) | Liquid | EJS / Pug etc. |
-| Build performance (10k pages) | **1.00x (fastest, 2.7s)** | 2.09x | 25.24x | 3.89x | 6.35x | 12.72x |
+| Build performance (10k pages) | **1.00x (fastest, 2.8s)** | 1.71x | 23.67x | 3.89x | 5.82x | 11.99x |
 | Incremental builds | **64ms (500 pages)** | supported | supported | supported | limited | file-level skip |
 | Asset pipeline | **Sass + TS type stripping + minify + fingerprint** | Hugo Pipes (Extended) | Vite toolchain | plugins | plugins | plugins |
 | Image processing | **resize/fit/fill/crop, responsive** | built-in | sharp ecosystem | plugins | plugins | plugins |
