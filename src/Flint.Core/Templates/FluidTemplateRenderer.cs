@@ -18,6 +18,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Flint.Core.Abstractions;
 using Flint.Core.Configuration;
+using Flint.Core.Site;
 using Fluid;
 using FlintTemplateContext = Flint.Core.Abstractions.TemplateContext;
 using FluidTemplateContext = Fluid.TemplateContext;
@@ -475,6 +476,11 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
     /// </summary>
     private FluidTemplateContext CreateFluidContext(FlintTemplateContext context, CancellationToken cancellationToken)
     {
+        // B1.12：登记当前渲染页——菜单 is_active 按此刻渲染的页投影
+        // （SiteContext 全构建共享，不能在构造时固定）。同步前缀写入，
+        // 渲染内并行子任务继承
+        BuildRenderStateAccess.SetCurrentPageRelPermalink(context.Page.RelPermalink);
+
         var model = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
             ["page"] = context.Page,

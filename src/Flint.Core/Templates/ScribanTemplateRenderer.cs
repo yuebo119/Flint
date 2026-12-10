@@ -2382,6 +2382,10 @@ public sealed partial class ScribanTemplateRenderer : ITemplateRenderer, IShortc
 
     private Scriban.TemplateContext CreateScribanContext(FlintTemplateContext context)
     {
+        // B1.12：登记当前渲染页——站点对象全构建共享，菜单 is_active 只能在
+        // 成员读取时按"此刻渲染哪一页"计算。同步前缀写入，渲染内并行子任务继承
+        BuildRenderStateAccess.SetCurrentPageRelPermalink(context.Page.RelPermalink);
+
         // 安全契约决策（见 README「HTML 转义契约」）：Scriban 默认不启用
         // HTML 自动转义——Flint 保持该默认，模板输出不做上下文转义矩阵，
         // 内容可信性由内容管线与模板作者负责（对齐 Hugo safe* 恒等语义）

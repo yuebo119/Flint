@@ -2313,6 +2313,9 @@ public sealed partial class ScribanTemplateRenderer
             string.Equals(p.Kind, "home", StringComparison.OrdinalIgnoreCase));
         var lazyHome = homePage is null ? null : (object)CreatePageObject(homePage);
 
+        // 菜单投影单实例：menus/Menus 两个别名共用一份按页缓存（B1.12）
+        var menusObject = CreateMenusObject(site.Menus);
+
         return new DependencyTrackingScriptObject
         {
             ["title"] = site.Title,
@@ -2334,7 +2337,7 @@ public sealed partial class ScribanTemplateRenderer
             ["pages"] = lazyPages,
             ["regular_pages"] = lazyRegularPages,
             ["taxonomies"] = lazyTaxonomies,
-            ["menus"] = CreateMenusObject(site.Menus),
+            ["menus"] = menusObject,
             ["paginator"] = BuildPaginatorObject(site),
             ["config"] = site.Config,
             ["data"] = site.Data,
@@ -2370,7 +2373,7 @@ public sealed partial class ScribanTemplateRenderer
             ["Pages"] = lazyPages,
             ["RegularPages"] = lazyRegularPages,
             ["Taxonomies"] = lazyTaxonomies,
-            ["Menus"] = CreateMenusObject(site.Menus),
+            ["Menus"] = menusObject,
             ["Config"] = site.Config,
             ["Data"] = site.Data,
             ["Params"] = BuildParamsObject(site.Params),
@@ -2903,12 +2906,75 @@ public sealed partial class ScribanTemplateRenderer
 
     private static ScriptObject CreateMenusObject(FlintMenuCollection menus)
     {
-        var obj = new ScriptObject();
-        foreach (var (name, items) in menus.Menus)
+        return new MenuCollectionProjection(menus);
+    }
+
+    /// <summary>
+    /// 菜单集合投影（B1.12）：成员读取按**当前渲染页**重算 <c>is_active</c>。
+    /// 站点对象全构建共享（SharedSiteObjects），构造时无法知道正在渲染哪一页，
+    /// 故在 <see cref="ScriptObject.TryGetValue"/> 拦截菜单名成员，按
+    /// 「当前页 + 菜单名」缓存投影列表（同页多次读取只建一次；缓存上限
+    /// 256 条，超出清空重建，万页构建下内存不膨胀）
+    /// </summary>
+    private sealed class MenuCollectionProjection : ScriptObject
+    {
+        private const int MaxCacheEntries = 256;
+        private readonly FlintMenuCollection _menus;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, MenuItemsList> _cache =
+            new(StringComparer.Ordinal);
+
+        public MenuCollectionProjection(FlintMenuCollection menus)
         {
-            obj[name] = new MenuItemsList(items.Select(CreateMenuItemObject).ToList());
+            _menus = menus;
+            // 菜单名登记进基表：Contains/GetMembers/序列化等不走 TryGetValue 的
+            // 路径也要看到菜单名。基表值是无 active 的基线，正常成员读取由
+            // TryGetValue 拦截返回按页投影版本
+            foreach (var (name, items) in menus.Menus)
+            {
+                SetValue(name, BuildItemsList(items, currentPath: null), readOnly: false);
+            }
         }
-        return obj;
+
+        public override bool TryGetValue(
+            Scriban.TemplateContext? context, SourceSpan span, string member, out object? value)
+        {
+            if (_menus.Menus.ContainsKey(member))
+            {
+                value = Projected(member);
+                return true;
+            }
+            return base.TryGetValue(context, span, member, out value);
+        }
+
+        private MenuItemsList Projected(string name)
+        {
+            var page = Flint.Core.Site.BuildRenderStateAccess.GetCurrentPageRelPermalink();
+            var key = string.Concat(page ?? "", "\u0000", name);
+            if (_cache.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+            if (_cache.Count >= MaxCacheEntries)
+            {
+                _cache.Clear();
+            }
+            var list = _menus.Menus.TryGetValue(name, out var items)
+                ? BuildItemsList(items, page)
+                : new MenuItemsList([]);
+            _cache[key] = list;
+            return list;
+        }
+
+        private static MenuItemsList BuildItemsList(
+            IReadOnlyList<FlintMenuItem> items, string? currentPath)
+        {
+            var list = new List<ScriptObject>(items.Count);
+            foreach (var item in items)
+            {
+                list.Add(CreateMenuItemObject(item, currentPath));
+            }
+            return new MenuItemsList(list);
+        }
     }
 
     /// <summary>
@@ -3190,8 +3256,10 @@ public sealed partial class ScribanTemplateRenderer
         }
     }
 
-    private static ScriptObject CreateMenuItemObject(FlintMenuItem item)
+    private static ScriptObject CreateMenuItemObject(FlintMenuItem item, string? currentPath)
     {
+        // B1.12：active 按当前渲染页现算（与 Fluid 侧 ActiveMenuItems 同一规则）
+        var isActive = Flint.Core.Site.MenuBuilder.ComputeIsActive(item.URL, currentPath);
         return new ScriptObject
         {
             ["name"] = item.Name,
@@ -3201,9 +3269,9 @@ public sealed partial class ScribanTemplateRenderer
             ["parent"] = item.Parent,
             ["pre"] = item.Pre,
             ["post"] = item.Post,
-            ["children"] = item.Children.Select(CreateMenuItemObject).ToList(),
+            ["children"] = item.Children.Select(c => CreateMenuItemObject(c, currentPath)).ToList(),
             ["has_children"] = item.HasChildren,
-            ["is_active"] = item.IsActive,
+            ["is_active"] = isActive,
 
             // Hugo 兼容
             ["Name"] = item.Name,
@@ -3213,9 +3281,9 @@ public sealed partial class ScribanTemplateRenderer
             ["Parent"] = item.Parent,
             ["Pre"] = item.Pre,
             ["Post"] = item.Post,
-            ["Children"] = item.Children.Select(CreateMenuItemObject).ToList(),
+            ["Children"] = item.Children.Select(c => CreateMenuItemObject(c, currentPath)).ToList(),
             ["HasChildren"] = item.HasChildren,
-            ["IsActive"] = item.IsActive,
+            ["IsActive"] = isActive,
         };
     }
 

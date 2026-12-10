@@ -131,6 +131,14 @@ internal static class BuildRenderStateAccess
     private static readonly AsyncLocal<BuildRenderState> BuildScope = new();
 
     /// <summary>
+    /// 当前**渲染页**的 RelPermalink（B1.12 菜单 active 投影用）。
+    /// 与 <see cref="BuildScope"/> 分开存：构建作用域实例在并行渲染任务间共享，
+    /// 当前页必须逐任务隔离——本值由渲染入口同步前缀写入，各 Task 的
+    /// ExecutionContext 写时复制，互不串写
+    /// </summary>
+    private static readonly AsyncLocal<string?> CurrentPageRel = new();
+
+    /// <summary>
     /// 当前构建作用域。惰性创建兜底"不经 BuildAsync 直接登记/渲染"的测试直调路径；
     /// SiteBuilder 构建入口经 <see cref="BeginBuildScope"/> 显式开新作用域——
     /// 必须在入口**同步前缀**创建（首个 await 之前），后续全部 await/并行渲染子任务
@@ -140,6 +148,17 @@ internal static class BuildRenderStateAccess
 
     /// <summary>开新构建作用域（BuildAsync/IncrementalBuildAsync 入口同步前缀调用）</summary>
     public static void BeginBuildScope() => BuildScope.Value = new BuildRenderState();
+
+    /// <summary>
+    /// 登记当前渲染页（渲染入口 CreateScribanContext/CreateFluidContext 同步前缀调用）。
+    /// 菜单 active 投影（B1.12）读取本值：站点对象全构建共享，active 状态只能
+    /// 按"此刻渲染的是哪一页"逐页计算
+    /// </summary>
+    public static void SetCurrentPageRelPermalink(string? relPermalink) =>
+        CurrentPageRel.Value = relPermalink;
+
+    /// <summary>取当前渲染页 RelPermalink（未设置时为 null）</summary>
+    public static string? GetCurrentPageRelPermalink() => CurrentPageRel.Value;
 
     /// <summary>登记当前构建的全量站点页面（站点渲染开始时调用）</summary>
     public static void SetCurrentSitePages(IReadOnlyList<PageContext> pages)
