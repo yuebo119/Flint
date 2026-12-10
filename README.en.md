@@ -109,27 +109,63 @@ files, immune to system code-page mojibake.
 
 ## 🚀 Quick Start
 
-### Prerequisites
+### Install
 
-- .NET SDK 11.0.100 or later (only for building Flint itself; the published
-  exe has zero runtime dependencies)
-- Git
+Prebuilt single-file binaries with no runtime dependencies. Download from [Releases](https://github.com/yuebo119/Flint/releases/latest):
 
-### Installation
+| Platform | File (v0.4.2) | Size |
+|---|---|---|
+| Windows x64 | `Flint-v0.4.2-win-x64.exe` | 47.7 MB |
+| Linux x64 | `Flint-v0.4.2-linux-x64` | 44.9 MB |
+| Linux arm64 | `Flint-v0.4.2-linux-arm64` | 44.8 MB |
+| macOS Apple Silicon | `Flint-v0.4.2-osx-arm64` | 43.0 MB |
+| macOS Intel | `Flint-v0.4.2-osx-x64` | 45.9 MB |
+
+Direct install (replace `v0.4.2` with the latest tag from the Releases page):
+
+```bash
+# Linux x64 (use the arm64 file name on ARM)
+curl -LO https://github.com/yuebo119/Flint/releases/download/v0.4.2/Flint-v0.4.2-linux-x64
+chmod +x Flint-v0.4.2-linux-x64
+sudo mv Flint-v0.4.2-linux-x64 /usr/local/bin/flint
+
+# macOS Apple Silicon (use -osx-x64 on Intel)
+curl -LO https://github.com/yuebo119/Flint/releases/download/v0.4.2/Flint-v0.4.2-osx-arm64
+chmod +x Flint-v0.4.2-osx-arm64
+sudo mv Flint-v0.4.2-osx-arm64 /usr/local/bin/flint
+# Only needed when downloaded via a browser instead of curl
+xattr -d com.apple.quarantine /usr/local/bin/flint
+```
+
+Windows (PowerShell): download the exe into a directory on PATH:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\flint" | Out-Null
+Invoke-WebRequest -Uri "https://github.com/yuebo119/Flint/releases/download/v0.4.2/Flint-v0.4.2-win-x64.exe" -OutFile "$env:LOCALAPPDATA\flint\flint.exe"
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+[Environment]::SetEnvironmentVariable("Path", "$userPath;$env:LOCALAPPDATA\flint", "User")
+```
+
+Requirements: Windows 10/11 x64; Linux glibc 2.35+ (Ubuntu 22.04+, not Alpine); macOS 15+.
+
+Verify: `flint version`.
+
+### Build from source
+
+Requires .NET SDK 11.0.100+ and Git. Use this when contributing, or when no binary exists for your platform.
 
 ```bash
 git clone https://github.com/yuebo119/Flint.git
 cd Flint
 
-# Windows (NativeAOT single file ~41MB; omitting -p:PublishAot=true yields ~89MB non-AOT)
+# Windows (NativeAOT single file; omitting -p:PublishAot=true produces a non-AOT single file at roughly double the size)
 dotnet publish src/Flint.Cli -c Release -r win-x64 -p:PublishAot=true -o ./publish
 
-# Linux / macOS (Apple Silicon)
+# Linux / macOS (use linux-arm64 / osx-arm64 for ARM)
 dotnet publish src/Flint.Cli -c Release -r linux-x64 -o ./publish
-dotnet publish src/Flint.Cli -c Release -r osx-arm64 -o ./publish
 ```
 
-Put `flint` on your PATH (otherwise the shell can't find it):
+Put `./publish` on your PATH:
 
 ```bash
 # Windows (PowerShell, persisted to the user PATH)
@@ -139,8 +175,6 @@ Put `flint` on your PATH (otherwise the shell can't find it):
 export PATH="$PWD/publish:$PATH"        # current session
 sudo ln -s "$PWD/publish/flint" /usr/local/bin/flint   # or a one-time symlink
 ```
-
-Verify: `flint version`.
 
 ### A site in five minutes
 
