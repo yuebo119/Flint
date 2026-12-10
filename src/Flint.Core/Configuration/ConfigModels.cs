@@ -333,6 +333,13 @@ public sealed record MenuItemConfig
     public string? Parent { get; init; }
 
     /// <summary>
+    /// 是否来自页面 front matter（Hugo 的 MenuEntry.Page 非 nil 场景）：
+    /// config 定义的菜单项无对应页面，hasMenuCurrent/IsMenuCurrent 对它们
+    /// 恒为 false（Hugo 语义，techdoc/loveit/stack 实测）
+    /// </summary>
+    public bool FromPage { get; init; }
+
+    /// <summary>
     /// 前置内容
     /// </summary>
     public string? Pre { get; init; }

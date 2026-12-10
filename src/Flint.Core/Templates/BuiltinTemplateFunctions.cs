@@ -2699,9 +2699,12 @@ public sealed partial class BuiltinTemplateFunctions
 
     /// <summary>
     /// 菜单归属判断（Hugo IsMenuCurrent/HasMenuCurrent 的全局形态）。
-    /// 菜单项的 is_active 在构建期已按当前页路径计算，故直接读该标志；
-    /// recursive=true 时向下递归子项（Hugo 的 HasMenuCurrent 语义：
-    /// 菜单项是当前高亮页的祖先时同样为真）
+    /// **不读 is_active**（Flint 扩展字段，含"相等或前缀"语义）：Hugo 这两个
+    /// 函数按页面身份比较——IsMenuCurrent 要求菜单项与当前页**相同**，
+    /// HasMenuCurrent 要求当前页在菜单项**之下**（严格祖先）或子项命中。
+    /// 直接读 is_active 会让叶子菜单项在自身页面高亮（Hugo 实测 class=""，
+    /// matrix20/techdoc 基准），偏离 Hugo 语义。Flint 菜单项无 Page 对象，
+    /// 用 relPermalink 的精确相等/严格前缀近似
     /// </summary>
     private static bool MenuEntryActive(object? entry, bool recursive)
     {
@@ -2709,26 +2712,62 @@ public sealed partial class BuiltinTemplateFunctions
         {
             return false;
         }
-        if (GetMember(entry, "is_active") is bool active && active)
-        {
-            return true;
-        }
-        if (!recursive)
+        var current = Flint.Core.Site.BuildRenderStateAccess.GetCurrentPageRelPermalink();
+        if (current is null)
         {
             return false;
         }
-        var children = GetMember(entry, "children");
-        if (children is System.Collections.IEnumerable e and not string)
+        var url = GetMember(entry, "url") as string;
+        // Hugo 的 MenuEntry.Page 语义：config 定义的菜单项没有页面对象，
+        // IsMenuCurrent/HasMenuCurrent 对它们恒 false（techdoc/loveit/stack
+        // 的 Hugo 基准实测不高亮）；front matter 菜单项（has_page）才参与判定
+        var hasPage = GetMember(entry, "has_page") is bool b && b;
+        if (recursive)
         {
-            foreach (var child in e)
+            // HasMenuCurrent：当前页在菜单项之下（严格祖先，自身不算）
+            if (hasPage && IsStrictAncestorUrl(url, current))
             {
-                if (MenuEntryActive(child, true))
+                return true;
+            }
+            // 子项递归与自身有无页面无关（Hugo 对无 Page 的父项仍遍历子项）
+            var children = GetMember(entry, "children");
+            if (children is System.Collections.IEnumerable e and not string)
+            {
+                foreach (var child in e)
                 {
-                    return true;
+                    if (MenuEntryActive(child, true))
+                    {
+                        return true;
+                    }
                 }
             }
+            return false;
         }
-        return false;
+        // IsMenuCurrent：与当前页相同（尾斜杠归一）
+        return hasPage && IsSameUrl(url, current);
+    }
+
+    /// <summary>URL 相等判定（去尾斜杠、大小写无关；null 不匹配）</summary>
+    private static bool IsSameUrl(string? url, string current) =>
+        url is not null &&
+        string.Equals(url.TrimEnd('/'), current.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>当前页位于 url 指向的目录之下（严格，不含相等；"/" 不参与）</summary>
+    private static bool IsStrictAncestorUrl(string? url, string current)
+    {
+        if (url is null)
+        {
+            return false;
+        }
+        var target = url.TrimEnd('/');
+        if (target.Length == 0)
+        {
+            return false;
+        }
+        var cur = current.TrimEnd('/');
+        return cur.Length > target.Length &&
+               cur[target.Length] == '/' &&
+               cur.StartsWith(target, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>成员访问（Hugo 的 where/sort 键路径）：支持点路径与命名变体（下划线/PascalCase）</summary>

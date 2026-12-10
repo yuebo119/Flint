@@ -1024,4 +1024,11 @@ public sealed record MenuItem
     /// 是否为当前活动项
     /// </summary>
     public bool IsActive { get; init; }
+
+    /// <summary>
+    /// 是否来自页面 front matter（对应 Hugo 的 <c>MenuEntry.Page</c> 非 nil）。
+    /// <c>has_menu_current</c>/<c>is_menu_current</c> 只对该值为 true 的菜单项
+    /// 返回 true：config 定义的菜单项在 Hugo 里没有页面对象，两个函数恒 false
+    /// </summary>
+    public bool HasPage { get; init; }
 }

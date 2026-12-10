@@ -118,6 +118,33 @@ public sealed class MenuActiveIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Scriban页面来源菜单的Hugo函数语义()
+    {
+        // front matter 菜单（Hugo 的 MenuEntry.Page 非 nil 场景）
+        File.WriteAllText(Path.Combine(_siteRoot, "content", "posts", "hello.md"), """
+            ---
+            title: Hello
+            menu:
+              main:
+                name: Hello
+            ---
+            Body
+            """);
+        File.WriteAllText(Path.Combine(_siteRoot, "layouts", "_default", "single.html"),
+            "{{ for item in site.menus.main }}{{ item.name }}:{{ item.has_page }}:" +
+            "{{ has_menu_current \"main\" item }}:{{ is_menu_current \"main\" item }};{{ end }}");
+
+        await BuildAsync(new ScribanTemplateRenderer(Path.Combine(_siteRoot, "layouts")));
+
+        var post = Read(Path.Combine("posts", "hello", "index.html"));
+        // 页面来源项：is_menu_current 同页为真；has_menu_current 对非 section 自身为假
+        post.Should().Contain("Hello:true:false:true;");
+        // config 菜单项无页面对象：两个函数恒假（Hugo 语义，techdoc/loveit/stack 基准）
+        post.Should().Contain("Home:false:false:false;");
+        post.Should().Contain("Posts:false:false:false;");
+    }
+
+    [Fact]
     public async Task Scriban站点菜单按当前页高亮()
     {
         const string body =

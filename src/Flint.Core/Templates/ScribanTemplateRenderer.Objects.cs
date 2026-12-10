@@ -3272,6 +3272,7 @@ public sealed partial class ScribanTemplateRenderer
             ["post"] = item.Post,
             ["children"] = item.Children.Select(c => CreateMenuItemObject(c, currentPath)).ToList(),
             ["has_children"] = item.HasChildren,
+            ["has_page"] = item.HasPage,
             ["is_active"] = isActive,
 
             // Hugo 兼容
@@ -3284,6 +3285,7 @@ public sealed partial class ScribanTemplateRenderer
             ["Post"] = item.Post,
             ["Children"] = item.Children.Select(c => CreateMenuItemObject(c, currentPath)).ToList(),
             ["HasChildren"] = item.HasChildren,
+            ["HasPage"] = item.HasPage,
             ["IsActive"] = isActive,
         };
     }

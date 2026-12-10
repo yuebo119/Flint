@@ -43,7 +43,10 @@ public sealed class MenuBuilder
                 var itemConfig = config with
                 {
                     Name = config.Name ?? page.Title,
-                    URL = config.URL ?? page.RelPermalink
+                    URL = config.URL ?? page.RelPermalink,
+                    // 页面来源标记：hasMenuCurrent/IsMenuCurrent 的 Hugo 语义
+                    // 依赖 MenuEntry.Page 非 nil
+                    FromPage = true
                 };
                 AddMenuItem(menuName, itemConfig);
             }
@@ -137,7 +140,8 @@ public sealed class MenuBuilder
                 Pre = config.Pre,
                 Post = config.Post,
                 // active 规则见 ComputeIsActive（空 URL / 目录边界 / 外链均在此收口）
-                IsActive = ComputeIsActive(config.URL, currentPath)
+                IsActive = ComputeIsActive(config.URL, currentPath),
+                HasPage = config.FromPage
             };
 
             if (!string.IsNullOrEmpty(config.Identifier))
