@@ -370,7 +370,8 @@ snake_case 归一由 `FlintMemberAccessStrategy.GetAccessor` 在查表前完成�
 |------|------|
 | `README.md` / `README.en.md` | 项目门面：定位/特性/快速开始 |
 | `docs/USAGE.md` | 用户使用手册（CLI/模板函数/配置） |
-| `docs/API.md` | 引擎 API 参考 |
+| `docs/API.md` | 引擎 API 指南：对象模型/装配步骤/扩展点/稳定性约定 |
+| `docs/api-reference.md` | 引擎 API 完整成员清单（`scripts/api-extract.cs` 自动生成，勿手改） |
 | `docs/CONVENTIONS.md`（本文） | 工程规范唯一入口 |
 | `docs/TEMPLATE-STANDARD.md` | 模板制作规范（Fluid 引擎，作者+开发者双视角） |
 | `docs/LIQUID-GUIDE.md` | Liquid 引擎技术指南（路由/函数/差异/性能口径） |
@@ -385,7 +386,7 @@ snake_case 归一由 `FlintMemberAccessStrategy.GetAccessor` 在查表前完成�
 | `docs/PAGE-TREE-DESIGN.md` | 页面树设计 |
 | `docs/AI-QUALITY-AUDIT.md` | AI 产出质量审计 |
 
-新增文档需在此登记；文档命名全大写下划线（既有惯例）。
+新增文档需在此登记；文档命名全大写下划线（既有惯例）。`docs/api-reference.md` 的更新方式：public API 变更后运行 `dotnet run --file scripts/api-extract.cs -- src/Flint.Core --out docs/api-reference.md --index tmp/type-index.md`，并把 `tmp/type-index.md` 替换进 `docs/API.md` 附录 A。
 
 ### 9.2 三方一致（代码-文档-注释）
 
