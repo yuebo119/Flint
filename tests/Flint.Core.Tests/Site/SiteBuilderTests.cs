@@ -437,6 +437,17 @@ public class SiteBuilderTests : IDisposable
         Assert.Equal("///top/", result);
     }
 
+    [Fact]
+    public void ExpandPermalinkTokens_自定义contentDir的section展开()
+    {
+        // D18/B1.12：contentDir = "docs" 时 :section 仍应展开为 docs 下的段
+        var date = new DateTimeOffset(2024, 1, 15, 0, 0, 0, TimeSpan.Zero);
+        var sourcePath = Path.Combine(Path.GetTempPath(), "docs", "guides", "a.md");
+        var result = PermalinkEngine.ExpandPermalinkTokens(
+            "/:section/:title/", date, "a", "", sourcePath, "docs");
+        Assert.Equal("/guides/a/", result);
+    }
+
     #endregion
 
     #region 辅助方法

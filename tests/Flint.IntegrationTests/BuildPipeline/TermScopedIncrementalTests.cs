@@ -182,6 +182,8 @@ public sealed class TermScopedIncrementalTests : IDisposable
         File.Exists(OutPath("series", "s2", "index.html"))
             .Should().BeTrue("新自定义词条必须产出页面（签名需覆盖自定义 taxonomy）");
         File.ReadAllText(OutPath("series", "s2", "index.html")).Should().Contain("P1");
-        File.Exists(seriesPage).Should().BeTrue("旧词条页仍应存在（其他页面可能仍属于它）");
+        // B1.4/D07（2026-12-09 修正期望）：最后一名成员改值后 s1 词条已不存在，
+        // 旧词条页必须删除——原断言锁定的是"从不删除陈旧词条页"的缺陷行为
+        File.Exists(seriesPage).Should().BeFalse("s1 已无成员，旧词条页应被清理");
     }
 }

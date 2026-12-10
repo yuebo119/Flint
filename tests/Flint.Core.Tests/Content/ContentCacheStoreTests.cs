@@ -309,8 +309,43 @@ public sealed class ContentCacheStoreTests : IDisposable
         Assert.Contains("原始内容", ReadOutput(site, "posts/p1/index.html"));
     }
 
-    // ---- 输出写盘跳过（2026-10-22，--cache 的第二半：省掉逐文件写 IRP）----
+    [Fact]
+    public async Task 构建级_单文件改动只追加不重写全量blob()
+    {
+        // B5.7/D40：追加式写入——单文件改动后的 blob 大小应接近"首建 + 该文件"，
+        // 而不是翻倍到全量重写两倍；同时内容仍必须失效重读
+        var site = CreateSite();
+        var options = CreateOptions(site);
+        var builder = CreateBuilder(site);
+        var blobPath = Path.Combine(site, ".flint-cache", "content.blob");
 
+        var first = await builder.BuildAsync(options);
+        Assert.True(first.Success, Join(first.Errors));
+        var firstSize = new FileInfo(blobPath).Length;
+        Assert.True(firstSize > 0);
+
+        // 改一页（长度不同，保证 size 键失效）
+        var p1 = Path.Combine(site, "content", "posts", "p1.md");
+        File.WriteAllText(p1, """
+            +++
+            title = "文章一改"
+            date = 2026-01-01T00:00:00Z
+            draft = false
+            +++
+
+            追加式写入测试：改写后内容长度与原文不同，缓存必须失效。
+            """);
+        var second = await builder.BuildAsync(options);
+        Assert.True(second.Success, Join(second.Errors));
+        Assert.Contains("追加式写入测试", ReadOutput(site, "posts/p1/index.html"));
+
+        var secondSize = new FileInfo(blobPath).Length;
+        // 增量写在 1KB 量级；全量重写会是首建大小的 ~1 倍以上（含全部条目）
+        Assert.True(secondSize - firstSize < Math.Max(2048, firstSize / 2),
+            $"blob 增量 {secondSize - firstSize} 字节（首建 {firstSize}），应为追加而非全量重写");
+    }
+
+    // ---- 输出写盘跳过（2026-10-22，--cache 的第二半：省掉逐文件写 IRP）----
     [Fact]
     public async Task 输出跳过_内容未变化_二次构建不重写产物()
     {

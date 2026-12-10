@@ -248,20 +248,10 @@ public sealed class RenderHooks
         var context = new TemplateContext
         {
             ExtraValues = extra,
-            Page = new PageContext
-            {
-                Title = hookName, Content = "", Permalink = "", RelPermalink = "",
-                Date = DateTimeOffset.MinValue, Tags = [], Categories = [],
-                WordCount = 0, ReadingTime = TimeSpan.Zero
-            },
-            Site = new SiteContext
-            {
-                Title = "", BaseURL = "", Language = "",
-                Pages = [], RegularPages = [],
-                Taxonomies = new TaxonomyCollection { Taxonomies = new Dictionary<string, IReadOnlyList<TaxonomyTerm>>() },
-                Menus = new MenuCollection { Menus = new Dictionary<string, IReadOnlyList<MenuItem>>() },
-                Config = new SiteConfig { BaseURL = "", Title = "" }
-            }
+            // B4.5：stub 上下文构建级不可变单例——原实现每次 hook 调用都新建
+            // PageContext/SiteContext 及 5 个集合（每页 3 个 hook × 万页 = 3 万次）
+            Page = StubHookPage,
+            Site = StubHookSite
         };
 
         var output = renderer.RenderLiquidContentAsync(content, "hook:" + hookName, context)
@@ -270,6 +260,33 @@ public sealed class RenderHooks
             ? throw new InvalidOperationException($"Liquid 渲染钩子模板 {hookName} 未产出内容")
             : output;
     }
+
+    /// <summary>hook 渲染用的不可变 stub 页面（B4.5：构建级单例，字段全 init 不可变，跨线程共享安全）</summary>
+    private static readonly PageContext StubHookPage = new()
+    {
+        Title = "hook",
+        Content = "",
+        Permalink = "",
+        RelPermalink = "",
+        Date = DateTimeOffset.MinValue,
+        Tags = [],
+        Categories = [],
+        WordCount = 0,
+        ReadingTime = TimeSpan.Zero
+    };
+
+    /// <summary>hook 渲染用的不可变 stub 站点（同 B4.5）</summary>
+    private static readonly SiteContext StubHookSite = new()
+    {
+        Title = "",
+        BaseURL = "",
+        Language = "",
+        Pages = [],
+        RegularPages = [],
+        Taxonomies = new TaxonomyCollection { Taxonomies = new Dictionary<string, IReadOnlyList<TaxonomyTerm>>() },
+        Menus = new MenuCollection { Menus = new Dictionary<string, IReadOnlyList<MenuItem>>() },
+        Config = new SiteConfig { BaseURL = "", Title = "" }
+    };
 
     private static Func<IReadOnlyDictionary<string, object>, string>? TryLoad(
         string markupDir, string hookName, ScribanTemplateRenderer renderer)

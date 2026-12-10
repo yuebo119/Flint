@@ -8,6 +8,8 @@ using FsCheck.Fluent;
 using FsCheck.Xunit;
 // 别名引入：Xunit.Property 与 FsCheck.Xunit.Property 冲突，不能整命名空间 using
 using Assert = Xunit.Assert;
+using Theory = Xunit.TheoryAttribute;
+using InlineData = Xunit.InlineDataAttribute;
 
 namespace Flint.Core.Tests.Configuration;
 
@@ -17,6 +19,30 @@ namespace Flint.Core.Tests.Configuration;
 /// </summary>
 public class ConfigParserPropertyTests
 {
+    [Theory]
+    [InlineData("BaseURL = \"https://a.example/\"", "https://a.example/")]
+    [InlineData("baseurl = \"https://b.example/\"", "https://b.example/")]
+    [InlineData("base_url = \"https://c.example/\"", "https://c.example/")]
+    [InlineData("baseURL = \"https://d.example/\"", "https://d.example/")]
+    public void 配置键三种拼写等价_B1_8(string line, string expected)
+    {
+        // B1.8：BaseURL / baseurl / base_url / baseURL 均应命中（此前 BaseURL 静默回落默认值）
+        var toml = line + "\ntitle = \"T\"\n";
+        var config = Flint.Core.Configuration.ConfigParser.ParseToml(toml);
+        Assert.Equal(expected, config.BaseURL);
+    }
+
+    [Theory]
+    [InlineData("buildDrafts = true")]
+    [InlineData("BuildDrafts = true")]
+    [InlineData("build_drafts = true")]
+    public void 布尔键三种拼写等价_B1_8(string line)
+    {
+        var toml = "baseURL = \"https://x/\"\n" + line + "\n";
+        var config = Flint.Core.Configuration.ConfigParser.ParseToml(toml);
+        Assert.True(config.BuildDrafts);
+    }
+
     /// <summary>
     /// **Property 3: 配置文件解析往返一致性**
     /// 对于任意有效的站点配置，解析后再序列化应该产生等价的配置数据

@@ -18,6 +18,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Flint.Core.Abstractions;
 using Flint.Core.Configuration;
+using Flint.Core.Site;
 using Fluid;
 using FlintTemplateContext = Flint.Core.Abstractions.TemplateContext;
 using FluidTemplateContext = Fluid.TemplateContext;
@@ -53,6 +54,13 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
     // 每渲染上下文（实例字段是来源，见 CreateFluidContext）
     private readonly ITemplateResourceProvider? _resources;
     private readonly ConcurrentDictionary<string, CachedTemplate> _templateCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 页面模板路径解析缓存（B4.2 TemplatePlanIndex）：query 五元组 → 物理路径
+    /// （含 null 负缓存）。每页的候选链从 Router 的 2~3 次降为 1 次；构建入口
+    /// InvalidateMtimeCache 清空（模板增删/变化后重新探测）
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<PageTemplateQuery, string?> _pagePathCache = new();
     private readonly ConcurrentDictionary<string, IReadOnlyList<string>> _dependencyCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly TimeProvider _timeProvider;
 
@@ -205,7 +213,8 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
             FluidTemplateFilters.Register(filters);
             // Hugo 名过滤器族（P4-2）：titleize/humanize/markdownify/delimit/
             // union/i18n 等 Fluid 内置 72 个之外的新站点高频名
-            FluidHugoFilters.Register(filters);
+            // D03：过滤器表按渲染器实例持有（原 static 槽位多站点互相覆盖）
+            new FluidHugoFilters().Register(filters);
             // resources.Get/Match/ByType 的过滤器形态（P4-3 只读档）
             FluidResourceFilters.Register(filters, resources);
         });
@@ -249,10 +258,38 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
         // params.Foo / params.foo 两种形态都应命中——注册访问器返回
         // OrdinalIgnoreCase 副本（Fluid 的字典成员访问走字典自身比较器，
         // ModelNamesComparer 管不了 CLR 字典）
+        // 注意：Fluid 3 的注册表按**精确名**查找（DefaultMemberAccessStrategy
+        // 的 Dictionary<AccessorKey> 用 Ordinal 比较），传入的 stringComparer
+        // 只作用于访问器内部的成员名过滤；而 FlintMemberAccessStrategy 只做
+        // snake_case→PascalCase 归一（无下划线名原样）。故每个拦截成员必须
+        // 同时注册 Pascal 与小写两个键，否则模板写 page.title 会落到反射路径
         MemberAccessStrategyExtensions.Register<PageContext, object>(strategy, "Params",
-            static (page, _) => CaseInsensitiveCopy(page.Params));
+            static (page, _) => BuildParamsView(page.Params));
+        MemberAccessStrategyExtensions.Register<PageContext, object>(strategy, "params",
+            static (page, _) => BuildParamsView(page.Params));
         MemberAccessStrategyExtensions.Register<SiteContext, object>(strategy, "Params",
-            static (site, _) => CaseInsensitiveCopy(site.Params));
+            static (site, _) => BuildParamsView(site.Params));
+        MemberAccessStrategyExtensions.Register<SiteContext, object>(strategy, "params",
+            static (site, _) => BuildParamsView(site.Params));
+        // B0.4 严格转义：非 HTML 文本字段在开关开启时实体化，关闭时原值
+        // （注册访问器后与默认反射等价）。Content/Summary/inner 不在此列——
+        // 它们是已渲染 HTML，整站转义会二次编码（见 README「HTML 转义契约」）
+        MemberAccessStrategyExtensions.Register<PageContext, object>(strategy, "Title",
+            static (page, _) => (object?)StrictTemplateEscaper.Text(page.Title) ?? "");
+        MemberAccessStrategyExtensions.Register<PageContext, object>(strategy, "title",
+            static (page, _) => (object?)StrictTemplateEscaper.Text(page.Title) ?? "");
+        MemberAccessStrategyExtensions.Register<PageContext, object>(strategy, "Description",
+            static (page, _) => (object?)StrictTemplateEscaper.Text(page.Description) ?? "");
+        MemberAccessStrategyExtensions.Register<PageContext, object>(strategy, "description",
+            static (page, _) => (object?)StrictTemplateEscaper.Text(page.Description) ?? "");
+        MemberAccessStrategyExtensions.Register<SiteContext, object>(strategy, "Title",
+            static (site, _) => (object?)StrictTemplateEscaper.Text(site.Title) ?? "");
+        MemberAccessStrategyExtensions.Register<SiteContext, object>(strategy, "title",
+            static (site, _) => (object?)StrictTemplateEscaper.Text(site.Title) ?? "");
+        MemberAccessStrategyExtensions.Register<MenuItem, object>(strategy, "Name",
+            static (item, _) => (object?)StrictTemplateEscaper.Text(item.Name) ?? "");
+        MemberAccessStrategyExtensions.Register<MenuItem, object>(strategy, "name",
+            static (item, _) => (object?)StrictTemplateEscaper.Text(item.Name) ?? "");
     }
 
     /// <summary>
@@ -265,7 +302,7 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
         FlintTemplateContext context,
         CancellationToken cancellationToken = default)
     {
-        var path = ResolvePageTemplatePath(query);
+        var path = ResolvePageTemplatePathCached(query);
         if (path is null)
         {
             // 内置兜底（对齐 Hugo embedded templates）：kind → 内置模板名。
@@ -293,7 +330,7 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
     }
 
     /// <summary>页面感知的物理模板存在性（不含内置兜底）</summary>
-    public bool PageTemplateExists(PageTemplateQuery query) => ResolvePageTemplatePath(query) is not null;
+    public bool PageTemplateExists(PageTemplateQuery query) => ResolvePageTemplatePathCached(query) is not null;
 
     /// <summary>
     /// 站点是否持有任一 <c>.liquid</c> 物理模板（Fluid 原生站点判定）。
@@ -320,6 +357,21 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
         IsHtmlOutputFormat(query.OutputFormat) &&
         _builtins is not null &&
         _builtins.TryGetTemplate(builtinName, out _);
+
+    /// <summary>缓存版页面模板路径解析（含负缓存；构建级有效）</summary>
+    private string? ResolvePageTemplatePathCached(PageTemplateQuery query)
+    {
+        if (_pagePathCache.TryGetValue(query, out var cached))
+        {
+            return cached;
+        }
+        var path = ResolvePageTemplatePath(query);
+        if (_pagePathCache.Count < 8192)
+        {
+            _pagePathCache[query] = path;
+        }
+        return path;
+    }
 
     private string? ResolvePageTemplatePath(PageTemplateQuery query) =>
         _lookup.ResolveLayered(PageTemplateCandidates.Build(query));
@@ -452,11 +504,16 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
     /// </summary>
     private FluidTemplateContext CreateFluidContext(FlintTemplateContext context, CancellationToken cancellationToken)
     {
+        // B1.12：登记当前渲染页——菜单 is_active 按此刻渲染的页投影
+        // （SiteContext 全构建共享，不能在构造时固定）。同步前缀写入，
+        // 渲染内并行子任务继承
+        BuildRenderStateAccess.SetCurrentPageRelPermalink(context.Page.RelPermalink);
+
         var model = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
             ["page"] = context.Page,
             ["site"] = context.Site,
-            ["params"] = CaseInsensitiveCopy(context.Params),
+            ["params"] = BuildParamsView(context.Params),
             ["data"] = CaseInsensitiveCopy(context.Data),
             // Hugo .Pages 语义：term 页为词条页面列表；未设置时回落全站 regular_pages
             ["pages"] = context.Pages is not null ? context.Pages : context.Site.RegularPages,
@@ -509,6 +566,9 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
                 : context.Site.Translations;
         // 当前页面 RelPermalink（paginate 过滤器登记分页追踪用，2026-10-21）
         fluidContext.AmbientValues[FluidHugoFilters.CurrentPageRelPermalinkKey] = context.Page.RelPermalink;
+        // 列表根（分页页去后缀）：登记键与 /page/N/ 产出端查询 key 必须同源
+        fluidContext.AmbientValues[FluidHugoFilters.CurrentPageBaseRelPermalinkKey] =
+            context.Page.Paginator?.BaseRelPermalink ?? context.Page.RelPermalink;
         fluidContext.AmbientValues[FluidHugoFilters.SiteKey] = context.Site;
         // 页面/站点 params（param 过滤器查找用，2026-10-21：Hugo .Param 语义——
         // 页面参数未命中时回落站点参数）
@@ -519,6 +579,16 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
         fluidContext.AmbientValues[DepsKey] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         return fluidContext;
     }
+
+    /// <summary>
+    /// 参数视图（B0.4）：严格转义开启时返回递归转义副本（字符串实体化、
+    /// 嵌套字典/列表递归），关闭时走 <see cref="CaseInsensitiveCopy"/> 缓存副本。
+    /// 严格副本不缓存：opt-in 场景站点规模有限，避免按开关分叉缓存键
+    /// </summary>
+    private static object BuildParamsView(IReadOnlyDictionary<string, object> source) =>
+        StrictTemplateEscaper.Enabled
+            ? StrictTemplateEscaper.Value(source)!
+            : CaseInsensitiveCopy(source);
 
     /// <summary>复制为 OrdinalIgnoreCase 字典（源已忽略大小写时原样返回，免复制）</summary>
     internal static object CaseInsensitiveCopy(IReadOnlyDictionary<string, object> source)
@@ -926,6 +996,7 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
     /// <inheritdoc />
     public void InvalidateMtimeCache()
     {
+        _pagePathCache.Clear();
         _mtimeCache.Clear();
         _lookup.Invalidate();
         // include 路径/文本缓存随构建边界失效（构建内模板文件集不变是缓存

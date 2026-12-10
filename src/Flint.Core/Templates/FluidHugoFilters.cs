@@ -23,7 +23,7 @@ namespace Flint.Core.Templates;
 /// Hugo 名过滤器注册：text/content/collections/i18n 家族。
 /// 全部为纯函数或经 AmbientValues 取每渲染数据，AOT 安全
 /// </summary>
-internal static class FluidHugoFilters
+internal sealed class FluidHugoFilters
 {
     /// <summary>AmbientValues 键：站点翻译表（i18n 过滤器用）</summary>
     internal const string TranslationsKey = "__flint_fluid_translations";
@@ -36,10 +36,10 @@ internal static class FluidHugoFilters
     /// 键，两参退化为自研相等比较、一参真值过滤静默不过滤（2026-10-22
     /// 修复，FluidHugoWhereTests 锁定两参/一参/三参三形态）
     /// </summary>
-    private static Func<FluidValue, FilterArguments, TemplateContext, ValueTask<FluidValue>>? _builtinWhere;
+    private Func<FluidValue, FilterArguments, TemplateContext, ValueTask<FluidValue>>? _builtinWhere;
 
     /// <summary>注册全部 Hugo 名过滤器（渲染器构造时调用一次）</summary>
-    public static void Register(FilterCollection filters)
+    public void Register(FilterCollection filters)
     {
         var f = filters;
         // ---- where 运算符包装（2026-10-21：Fluid 内置 where 只支持两形态，
@@ -63,12 +63,14 @@ internal static class FluidHugoFilters
         f.AddFilter("markdownify", Markdownify);
         f.AddFilter("plainify", Plainify);
         f.AddFilter("jsonify", Jsonify);
-        f.AddFilter("safe_html", Identity);
-        f.AddFilter("safeHTML", Identity);
-        f.AddFilter("safe_css", Identity);
-        f.AddFilter("safe_js", Identity);
-        f.AddFilter("safe_url", Identity);
-        f.AddFilter("safe_attr", Identity);
+        // safe* 系列返回显式 SafeString 类型（B0.4 第 2 项）：输出仍是原文，
+        // 但类型可区分"已声明安全"的字符串，为严格转义模式留判定依据
+        f.AddFilter("safe_html", SafeHtml);
+        f.AddFilter("safeHTML", SafeHtml);
+        f.AddFilter("safe_css", SafeHtml);
+        f.AddFilter("safe_js", SafeHtml);
+        f.AddFilter("safe_url", SafeHtml);
+        f.AddFilter("safe_attr", SafeHtml);
         // ---- 集合族（Fluid 内置 where/sort/map/reject/slice 之外的 Hugo 名）----
         f.AddFilter("delimit", Delimit);
         f.AddFilter("after", After);
@@ -258,6 +260,13 @@ internal static class FluidHugoFilters
 
     private static ValueTask<FluidValue> Identity(FluidValue input, FilterArguments args, TemplateContext ctx) =>
         new(input);
+
+    /// <summary>
+    /// safe* 系列（B0.4）：内容原样输出，类型包成 <see cref="SafeString"/>。
+    /// Fluid 输出路径对未知对象取 ToString，SafeString.ToString 返回原文——行为不变
+    /// </summary>
+    private static ValueTask<FluidValue> SafeHtml(FluidValue input, FilterArguments args, TemplateContext ctx) =>
+        new(FluidValue.Create(new SafeString(input.ToStringValue(ctx)), ctx.Options));
 
     // ---- 集合族 ----
 
@@ -617,10 +626,13 @@ internal static class FluidHugoFilters
     /// </summary>
     private static async ValueTask<FluidValue> Paginate(FluidValue input, FilterArguments args, TemplateContext ctx)
     {
-        // 经 AmbientValues 取当前页面的 RelPermalink（CreateFluidContext 设置）
-        var relPermalink = ctx.AmbientValues.TryGetValue(CurrentPageRelPermalinkKey, out var v) && v is string s
+        // 经 AmbientValues 取当前页面的**列表根** RelPermalink（CreateFluidContext 设置）：
+        // 第 N 页带 /page/N/ 后缀的路径与产出端查询 key 不一致，必须用列表根
+        var relPermalink = ctx.AmbientValues.TryGetValue(CurrentPageBaseRelPermalinkKey, out var v) && v is string s
             ? s
-            : null;
+            : ctx.AmbientValues.TryGetValue(CurrentPageRelPermalinkKey, out var v2) && v2 is string s2
+                ? s2
+                : null;
         if (!string.IsNullOrEmpty(relPermalink))
         {
             Flint.Core.Site.BuildRenderStateAccess.NotePaginateInvoked(relPermalink);
@@ -636,6 +648,9 @@ internal static class FluidHugoFilters
 
     /// <summary>AmbientValues 键：当前页面的 RelPermalink（paginate 过滤器用）</summary>
     internal const string CurrentPageRelPermalinkKey = "__flint_fluid_current_page_rel";
+
+    /// <summary>当前页的列表根 RelPermalink（分页页去掉 /page/N/；paginate 登记用）</summary>
+    internal const string CurrentPageBaseRelPermalinkKey = "__flint_fluid_current_page_base_rel";
 
     /// <summary>AmbientValues 键：站点上下文（related 过滤器取 regular_pages 候选集）</summary>
     internal const string SiteKey = "__flint_fluid_site";
@@ -857,7 +872,7 @@ internal static class FluidHugoFilters
     /// where 包装：三参形态（where COLLECTION "member" OP "target"）按 Hugo
     /// 运算符语义求值；两参及以下委托 Fluid 内置 where（2026-10-21）
     /// </summary>
-    private static async ValueTask<FluidValue> Where(FluidValue input, FilterArguments args, TemplateContext ctx)
+    private async ValueTask<FluidValue> Where(FluidValue input, FilterArguments args, TemplateContext ctx)
     {
         // 三参 + 已知运算符 → Hugo 语义
         if (args.Count == 3 && WhereOperators.Contains(ToString(args.At(1), ctx)))

@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using Flint.Core.Abstractions;
+using Flint.Core.Assets;
 using Flint.Core.Configuration;
 using Flint.Core.Content;
 using Flint.Core.IO;
@@ -53,6 +54,140 @@ public sealed partial class SiteBuilder
         }
     }
 
+    /// <summary>
+    /// 资产索引（B2.1/B2.2）：记录「源相对路径 → 源 mtime/size/哈希 + 产物相对路径/
+    /// 哈希/mtime/size」。命中时跳过读文件、处理与写盘；任一字段不符即重处理
+    /// </summary>
+    private AssetIndexStore? _assetIndex;
+    private string? _assetIndexBlobPath;
+    private string _assetSourceRoot = "";
+
+    /// <summary>
+    /// 初始化资产索引（CachePath 为空时整体禁用——与内容/输出缓存同口径）
+    /// </summary>
+    private void InitAssetIndex(BuildOptions options)
+    {
+        _assetIndex = null;
+        _assetIndexBlobPath = null;
+        if (string.IsNullOrEmpty(options.CachePath))
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(options.CachePath);
+        EnsureCacheGitignore(options.CachePath);
+        _assetSourceRoot = Path.GetFullPath(options.SourcePath)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        // 站点标识 = 源目录规范路径哈希：跨站点共用缓存目录时整表失效
+        var siteHash = ContentHashCache.ComputeHash64(
+            System.Text.Encoding.UTF8.GetBytes(_assetSourceRoot));
+        _assetIndexBlobPath = Path.Combine(options.CachePath, "assets.blob");
+        _assetIndex = AssetIndexStore.Load(_assetIndexBlobPath, siteHash);
+    }
+
+    /// <summary>
+    /// 资产索引命中判定：源 mtime+size 与产物存在且 mtime+size 四者一致。
+    /// 任一项不符返回 false（调用方重读重处理）
+    /// </summary>
+    private bool TryReuseAssetFromIndex(
+        string sourcePath, FileInfo sourceInfo, string outputRoot, out AssetIndexEntry hit)
+    {
+        hit = null!;
+        if (_assetIndex is null)
+        {
+            return false;
+        }
+
+        var sourceRel = ContentCacheRelPath(Path.GetFullPath(sourcePath), _assetSourceRoot);
+        if (!_assetIndex.TryGet(sourceRel, out var entry) ||
+            entry.SourceMtimeTicks != sourceInfo.LastWriteTimeUtc.Ticks ||
+            entry.SourceSize != sourceInfo.Length)
+        {
+            return false;
+        }
+
+        var outAbs = Path.Combine(outputRoot, entry.OutputRelative.Replace('/', Path.DirectorySeparatorChar));
+        var outInfo = new FileInfo(outAbs);
+        if (!outInfo.Exists ||
+            outInfo.LastWriteTimeUtc.Ticks != entry.OutputMtimeTicks ||
+            outInfo.Length != entry.OutputSize)
+        {
+            return false;
+        }
+
+        hit = entry;
+        return true;
+    }
+
+    /// <summary>记录资产源条目的前半（产物 mtime/size 未知，写盘后由 UpdateAssetOutputInIndex 补齐）</summary>
+    private void RecordAssetSourceInIndex(string sourcePath, FileInfo sourceInfo, ProcessedAsset processed, string outputRelative)
+    {
+        if (_assetIndex is null)
+        {
+            return;
+        }
+
+        var sourceRel = ContentCacheRelPath(Path.GetFullPath(sourcePath), _assetSourceRoot);
+        _assetIndex.Set(sourceRel, new AssetIndexEntry(
+            sourceInfo.LastWriteTimeUtc.Ticks,
+            sourceInfo.Length,
+            processed.ContentHash,
+            outputRelative,
+            processed.ContentHash,
+            OutputMtimeTicks: 0,
+            OutputSize: -1));
+    }
+
+    /// <summary>写盘后补齐产物 mtime/size（D43/B2.7：下一轮跳过写盘据此判定）</summary>
+    private void UpdateAssetOutputInIndex(string sourcePath, string assetOutputAbs)
+    {
+        if (_assetIndex is null)
+        {
+            return;
+        }
+
+        var sourceRel = ContentCacheRelPath(Path.GetFullPath(sourcePath), _assetSourceRoot);
+        if (!_assetIndex.TryGet(sourceRel, out var entry))
+        {
+            return;
+        }
+
+        var outInfo = new FileInfo(assetOutputAbs);
+        if (!outInfo.Exists)
+        {
+            return;
+        }
+
+        _assetIndex.Set(sourceRel, entry with
+        {
+            OutputMtimeTicks = outInfo.LastWriteTimeUtc.Ticks,
+            OutputSize = (int)outInfo.Length
+        });
+    }
+
+    /// <summary>收尾回写资产索引（失败记 CACHE001 告警不阻断构建）</summary>
+    private void SaveAssetIndex(ConcurrentBag<BuildWarning> warnings)
+    {
+        if (_assetIndex is null || string.IsNullOrEmpty(_assetIndexBlobPath))
+        {
+            return;
+        }
+
+        try
+        {
+            _assetIndex.Save(_assetIndexBlobPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            warnings.Add(new BuildWarning
+            {
+                WarningCode = "CACHE001",
+                Message = $"资产索引写入失败（不影响本次构建产物，下次构建将全量处理资产）: {ex.Message}",
+                FilePath = _assetIndexBlobPath
+            });
+        }
+    }
+
     private async Task<List<ProcessedAsset>> ProcessAssetsAsync(
         string sourcePath,
         IReadOnlyList<string> themeNames,
@@ -74,7 +209,7 @@ public sealed partial class SiteBuilder
             : basePathPrefix.Trim('/') + "/";
         //   assets/ 内容保留 assets/ 前缀（Flint 扩展：assets 直接发布，Hugo 需 resources.Get）
         // 键 = 输出相对路径，站点先注册即形成覆盖（与模板查找同规则）
-        var assetsByRelative = new Dictionary<string, (string Path, bool IsTheme, string OutputRelative)>(StringComparer.OrdinalIgnoreCase);
+        var assetsByRelative = new Dictionary<string, (string Path, bool IsTheme, string OutputRelative, bool IsStatic)>(StringComparer.OrdinalIgnoreCase);
         // **资源发布在站根**（对齐 Hugo v0.166 实测：`assets/main.css` 的
         // `.RelPermalink` = `/main.css`，即"相对 assets/ 根"，不加 `assets/` 前缀）。
         // 此前统一放到 `/assets/…`：链接文本与 Hugo 全线不同，且**主题 CSS 内的相对引用
@@ -85,15 +220,18 @@ public sealed partial class SiteBuilder
         // 此前写死字面量，配置里改了也无效（校验却照常通过）
         var assetDirName = string.IsNullOrEmpty(config.AssetDir) ? "assets" : config.AssetDir;
         var staticDirName = string.IsNullOrEmpty(config.StaticDir) ? "static" : config.StaticDir;
-        CollectAssetFiles(Path.Combine(sourcePath, assetDirName), outputPrefixBase, isTheme: false, assetsByRelative);
-        CollectAssetFiles(Path.Combine(sourcePath, staticDirName), outputPrefixBase, isTheme: false, assetsByRelative);
+        // 覆盖顺序（D09 修复，2026-12-09）：static 先收集、assets 后收集。
+        // TryAdd 先到先得 → 同路径 static 胜，与 Hugo 语义及注释一致。
+        // 此前 assets 先收集，同路径实际 assets 胜（与注释相反）
+        CollectAssetFiles(Path.Combine(sourcePath, staticDirName), outputPrefixBase, isTheme: false, isStatic: true, assetsByRelative);
+        CollectAssetFiles(Path.Combine(sourcePath, assetDirName), outputPrefixBase, isTheme: false, isStatic: false, assetsByRelative);
 
         // 主题列表按序收集（前面的优先，TryAdd 先到先得形成覆盖链）
         foreach (var themeName in themeNames)
         {
             var themeRoot = Path.Combine(sourcePath, "themes", themeName);
-            CollectAssetFiles(Path.Combine(themeRoot, "assets"), outputPrefixBase, isTheme: true, assetsByRelative);
-            CollectAssetFiles(Path.Combine(themeRoot, "static"), outputPrefixBase, isTheme: true, assetsByRelative);
+            CollectAssetFiles(Path.Combine(themeRoot, "static"), outputPrefixBase, isTheme: true, isStatic: true, assetsByRelative);
+            CollectAssetFiles(Path.Combine(themeRoot, "assets"), outputPrefixBase, isTheme: true, isStatic: false, assetsByRelative);
         }
 
         var results = new ConcurrentBag<ProcessedAsset>();
@@ -107,13 +245,57 @@ public sealed partial class SiteBuilder
             },
             async (entry, ct) =>
             {
-                var (outputRelative, (filePath, _, _)) = entry;
+                var (outputRelative, (filePath, _, _, isStatic)) = entry;
                 try
                 {
                     // FileInfo 构造即完成一次 stat（与内容扫描 T4.6 同法）：
                     // LastWriteTimeUtc 从 FileInfo 取，与 ReadAllBytesAsync 合并后
                     // 每资产省一次独立 GetLastWriteTimeUtc 系统调用
                     var info = new FileInfo(filePath);
+
+                    // 资产索引命中（B2.2/B2.7）：源 mtime+size 与产物 mtime+size 全一致
+                    // → 不读文件、不处理、不写盘
+                    if (TryReuseAssetFromIndex(filePath, info, options.OutputPath, out var indexHit))
+                    {
+                        results.Add(new ProcessedAsset
+                        {
+                            OutputPath = Path.Combine(
+                                options.OutputPath,
+                                indexHit.OutputRelative.Replace('/', Path.DirectorySeparatorChar)),
+                            MediaType = GetMediaType(filePath),
+                            Content = ReadOnlyMemory<byte>.Empty,
+                            ContentHash = indexHit.SourceHash,
+                            FingerprintedPath = null,
+                            SourcePath = filePath,
+                            AlreadyOnDisk = true,
+                            OriginalSize = (int)info.Length
+                        });
+                        return;
+                    }
+
+                    // static 直通（B1.6，对齐 Hugo 语义）：static/ 原样拷贝，不进
+                    // 图片/Sass/JS 处理管线，不生成指纹名。默认取消 static 图片重编码；
+                    // build.optimizeStaticImages=true 时恢复旧行为（走下方处理分支）
+                    if (isStatic && !options.OptimizeStaticImages)
+                    {
+                        var bytes = await File.ReadAllBytesAsync(filePath, ct);
+                        var outputPath = Path.Combine(
+                            options.OutputPath, outputRelative.Replace('/', Path.DirectorySeparatorChar));
+                        var staticAsset = new ProcessedAsset
+                        {
+                            OutputPath = outputPath,
+                            MediaType = GetMediaType(filePath),
+                            Content = bytes,
+                            ContentHash = ContentHasher.ComputeHash(bytes),
+                            FingerprintedPath = null, // static 原样拷贝：无指纹别名
+                            SourcePath = filePath,
+                            OriginalSize = bytes.Length
+                        };
+                        RecordAssetSourceInIndex(filePath, info, staticAsset, outputRelative);
+                        results.Add(staticAsset);
+                        return;
+                    }
+
                     var asset = new AssetFile
                     {
                         SourcePath = filePath,
@@ -126,6 +308,7 @@ public sealed partial class SiteBuilder
                     // 输出路径以收集期计算的「输出相对路径」为准（含 static 剥前缀、
                     // 主题链剥离）——不依赖物理路径推导，站点与主题资源统一命名空间
                     processed = RepathAsset(processed, outputRelative, options.OutputPath);
+                    RecordAssetSourceInIndex(filePath, info, processed, outputRelative);
                     results.Add(processed);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -168,8 +351,8 @@ public sealed partial class SiteBuilder
     /// TryAdd 先到先得形成站点覆盖主题的优先级链
     /// </summary>
     private static void CollectAssetFiles(
-        string directory, string outputPrefix, bool isTheme,
-        Dictionary<string, (string Path, bool IsTheme, string OutputRelative)> assetsByRelative)
+        string directory, string outputPrefix, bool isTheme, bool isStatic,
+        Dictionary<string, (string Path, bool IsTheme, string OutputRelative, bool IsStatic)> assetsByRelative)
     {
         if (!Directory.Exists(directory))
         {
@@ -180,7 +363,7 @@ public sealed partial class SiteBuilder
         {
             var rel = Path.GetRelativePath(directory, file).Replace('\\', '/');
             var key = outputPrefix + rel;
-            assetsByRelative.TryAdd(key, (file, isTheme, key));
+            assetsByRelative.TryAdd(key, (file, isTheme, key, isStatic));
         }
     }
 
@@ -401,15 +584,23 @@ public sealed partial class SiteBuilder
     }
 
     /// <summary>
-    /// 输出写盘跳过（2026-10-22，--cache 的一部分）：渲染结果的 FNV-1a 64
-    /// 哈希与上轮构建记录一致且产物文件仍在时，跳过写盘。海量站点重复构建
-    /// 的主要成本是逐文件写 IRP（微基准 148μs/文件 @10k），未变化页面本可
-    /// 完全免写。合计 64 位哈希在 1.4 万条目量级的碰撞概率约 5e-12，可忽略
+    /// 输出写盘跳过（默认开启，2026-12-09 起）：渲染结果的 64 位 FNV-1a 哈希
+    /// 与上轮记录一致、产物存在且 mtime/size 与记录一致时跳过写盘。
+    /// 海量站点重复构建的主要成本是逐文件写 IRP，未变化页面本可完全免写。
+    /// 跳过前同时校验产物 mtime/size（D42）：产物被外部改坏或替换后会被重写，
+    /// 而不是永久保留坏文件
     /// </summary>
     private ContentCacheStore? _outputCacheStore;
 
+    /// <summary>输出索引 blob 的魔数：与内容 blob 的 FLCONT1 隔离（B3.2 格式版本），
+    /// 格式不符/损坏/旧版本一律按无索引处理（整站回退全量写盘）</summary>
+    private const string OutputBlobMagic = "FLOTP2\n";
+
+    /// <summary>输出索引条目的站点标识：跨站点共用缓存目录时不串用（B3.2）</summary>
+    private ulong _outputCacheSiteHash;
+
     /// <summary>本轮构建实际产出（或其哈希未变）的条目，收尾时整体回写（掉队的旧条目自然淘汰）</summary>
-    private ConcurrentBag<(string RelPath, ulong Hash)>? _outputCacheEntries;
+    private ConcurrentBag<(string RelPath, ulong Hash, long Mtime, int Size)>? _outputCacheEntries;
 
     /// <summary>本轮是否有页面真正落盘（哈希不符/文件缺失）；全命中则零写盘</summary>
     private bool _outputCacheDirty;
@@ -418,9 +609,9 @@ public sealed partial class SiteBuilder
     private string _outputCacheRoot = "";
 
     /// <summary>
-    /// 初始化输出写盘跳过：--cache 启用且未被 --clean 清空输出时装载上轮记录。
-    /// --clean 下产物必被删除、跳过检查只会白付 stat，故整体绕过（条目仍记录，
-    /// 供下次构建使用）
+    /// 初始化输出写盘跳过：默认开启（CachePath 由 CLI 按 `--no-cache` / `build.cache=false`
+    /// 决定是否为 null）。--clean 下产物必被删除，跳过检查只会白付 stat，故整体绕过；
+    /// 但本轮条目仍记录并在收尾回写，索引保持新鲜
     /// </summary>
     private void InitOutputCache(BuildOptions options)
     {
@@ -428,15 +619,44 @@ public sealed partial class SiteBuilder
         _outputCacheEntries = null;
         _outputCacheDirty = false;
         _outputCacheRoot = "";
+        _outputCacheSiteHash = 0;
 
-        if (string.IsNullOrEmpty(options.CachePath) || options.CleanOutput)
+        if (string.IsNullOrEmpty(options.CachePath))
         {
             return;
         }
 
-        _outputCacheStore = ContentCacheStore.Load(Path.Combine(options.CachePath, "output.blob"));
+        Directory.CreateDirectory(options.CachePath);
+        EnsureCacheGitignore(options.CachePath);
+
+        // --clean：不装载旧索引（产物已删，读了也是全 miss），只记录新条目
+        _outputCacheStore = options.CleanOutput
+            ? new ContentCacheStore(OutputBlobMagic)
+            : ContentCacheStore.Load(Path.Combine(options.CachePath, "output.blob"), OutputBlobMagic);
         _outputCacheEntries = [];
         _outputCacheRoot = OutputRootPrefix(options.OutputPath);
+        _outputCacheSiteHash = ContentHashCache.ComputeHash64(
+            System.Text.Encoding.UTF8.GetBytes(_outputCacheRoot));
+    }
+
+    /// <summary>
+    /// 缓存目录自包含 .gitignore（内容 `*`）：不修改站点根 .gitignore，
+    /// 用户 `git init` 后缓存不会出现在 git status 里
+    /// </summary>
+    private static void EnsureCacheGitignore(string cachePath)
+    {
+        var path = Path.Combine(cachePath, ".gitignore");
+        if (!File.Exists(path))
+        {
+            try
+            {
+                File.WriteAllText(path, "*\n");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 缓存目录不可写不应放大为构建失败；下一轮会重试
+            }
+        }
     }
 
     /// <summary>
@@ -459,8 +679,12 @@ public sealed partial class SiteBuilder
         var blobPath = Path.Combine(options.CachePath!, "output.blob");
         var entries = _outputCacheEntries.Select(e =>
         {
-            var payload = new byte[8];
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(payload, e.Hash);
+            // payload = 站点标识(8) + 产物哈希(8) + 产物 mtime(8) + 产物 size(4)
+            var payload = new byte[28];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(payload.AsSpan(0, 8), _outputCacheSiteHash);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(payload.AsSpan(8, 8), e.Hash);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(payload.AsSpan(16, 8), e.Mtime);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(24, 4), e.Size);
             return (e.RelPath, 0L, new ReadOnlyMemory<byte>(payload));
         });
 
@@ -506,22 +730,29 @@ public sealed partial class SiteBuilder
             content = BuiltinTemplateFunctions.MinifyHtml(content);
         }
 
-        // 输出写盘跳过：哈希与上轮一致且产物仍在 → 免写（含免建目录）。
-        // File.Exists 只在这一跳（本要写盘的分支）付一次 stat，全变更构建
-        // 走不到这里，零额外成本
-        if (_outputCacheStore is not null && _outputCacheEntries is not null)
+        // 输出写盘跳过：哈希与上轮一致、产物 mtime/size 与记录一致 → 免写
+        // （含免建目录）。FileInfo 的一次 stat 同时给出存在性/mtime/size，
+        // 全变更构建走不到这里，零额外成本
+        ulong hash = 0;
+        string relOut = "";
+        var cacheEnabled = _outputCacheStore is not null && _outputCacheEntries is not null;
+        if (cacheEnabled)
         {
-            var hash = ContentHashCache.ComputeHash64(System.Text.Encoding.UTF8.GetBytes(content));
-            var relOut = ContentCacheRelPath(rendered.OutputPath, _outputCacheRoot);
-            var unchanged = _outputCacheStore.TryGetByPath(relOut, out var prev) &&
-                            prev.Length == 8 &&
-                            System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(prev.Span) == hash &&
-                            File.Exists(rendered.OutputPath);
-            _outputCacheEntries.Add((relOut, hash));
+            hash = ContentHashCache.ComputeHash64(System.Text.Encoding.UTF8.GetBytes(content));
+            relOut = ContentCacheRelPath(rendered.OutputPath, _outputCacheRoot);
+            var info = new FileInfo(rendered.OutputPath);
+            var unchanged = _outputCacheStore!.TryGetByPath(relOut, out var prev) &&
+                            prev.Length == 28 &&
+                            System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(prev.Span[..8]) == _outputCacheSiteHash &&
+                            System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(prev.Span[8..16]) == hash &&
+                            info.Exists &&
+                            System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(prev.Span[16..24]) == info.LastWriteTimeUtc.Ticks &&
+                            System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(prev.Span[24..28]) == (int)info.Length;
             if (unchanged)
             {
+                _outputCacheEntries!.Add((relOut, hash, info.LastWriteTimeUtc.Ticks, (int)info.Length));
                 rendered.Content = "";
-                return true; // 未变化：跳过写盘（产物已存在且内容一致）
+                return true; // 未变化：跳过写盘（产物已存在且未外部修改）
             }
             _outputCacheDirty = true;
         }
@@ -535,6 +766,14 @@ public sealed partial class SiteBuilder
         }
         await WriteFileWithRetryAsync(rendered.OutputPath, content, ct);
         rendered.Content = "";
+
+        if (cacheEnabled)
+        {
+            // 写盘后回读 mtime/size 记录进索引：下一轮跳过校验据此判断
+            // "产物未被外部改动"，任一不符即重写（D42）
+            var written = new FileInfo(rendered.OutputPath);
+            _outputCacheEntries!.Add((relOut, hash, written.LastWriteTimeUtc.Ticks, (int)written.Length));
+        }
         return true;
     }
 
@@ -575,6 +814,12 @@ public sealed partial class SiteBuilder
             },
             async (asset, ct) =>
             {
+                // 资产索引命中（B2.7）：产物已存在且未变化，跳过全部 IO
+                if (asset.AlreadyOnDisk)
+                {
+                    return;
+                }
+
                 var outputPath = ResolveAssetOutputPath(asset.OutputPath, options.OutputPath);
                 var dir = Path.GetDirectoryName(outputPath);
                 if (!string.IsNullOrEmpty(dir))
@@ -583,7 +828,12 @@ public sealed partial class SiteBuilder
                 }
                 // 添加重试逻辑以处理文件访问冲突
                 await WriteBytesWithRetryAsync(outputPath, asset.Content, ct);
+                // 写盘后补齐索引的产物 mtime/size，下一轮据此跳过
+                UpdateAssetOutputInIndex(asset.SourcePath, outputPath);
             });
+
+        // 资产索引收尾回写（索引体积为每资产 ~150 字节）
+        SaveAssetIndex(warnings);
 
         // 输出写盘跳过的收尾：全部页面渲染点（阶段 8/8.5/9）都已在它之前
         // 完成，此处整体回写条目（含本次未变化而免写的页——其条目保持有效）
@@ -715,11 +965,8 @@ public sealed partial class SiteBuilder
             relPath = relPath[..^5];
         }
         var combined = Path.Combine(outputPath, relPath, format.BaseName + format.Extension);
-        var outputRoot = OutputRootPrefix(outputPath);
-        if (!Path.GetFullPath(combined).StartsWith(outputRoot, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException($"页面输出路径逃逸输出目录，已拒绝: {relPermalink}");
-        }
+        // B5.7：段校验替代 GetFullPath 前缀校验（零规范化开销，语义等价）
+        EnsureOutputRelativeSafe(relPath, relPermalink);
         return combined;
     }
 
@@ -762,12 +1009,32 @@ public sealed partial class SiteBuilder
     {
         var path = relPermalink.TrimStart('/');
         var combined = Path.Combine(outputPath, path);
-        var outputRoot = OutputRootPrefix(outputPath);
-        if (!Path.GetFullPath(combined).StartsWith(outputRoot, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException($"页面输出路径逃逸输出目录，已拒绝: {relPermalink}");
-        }
+        EnsureOutputRelativeSafe(path, relPermalink);
         return combined;
+    }
+
+    /// <summary>
+    /// 输出相对路径段校验（B5.7）：拒绝绝对路径与 ".." 段。与"GetFullPath 后
+    /// StartsWith 输出根"等价——无 ".." 段的非 rooted 相对路径不可能逃逸输出根，
+    /// 但省掉每次写盘一次路径规范化。".." 快筛保证合法路径零分配
+    /// </summary>
+    private static void EnsureOutputRelativeSafe(string relativePath, string originalPermalink)
+    {
+        if (Path.IsPathRooted(relativePath))
+        {
+            throw new InvalidOperationException($"页面输出路径逃逸输出目录，已拒绝: {originalPermalink}");
+        }
+        if (!relativePath.Contains("..", StringComparison.Ordinal))
+        {
+            return;
+        }
+        foreach (var segment in relativePath.Split('/', '\\'))
+        {
+            if (segment == "..")
+            {
+                throw new InvalidOperationException($"页面输出路径逃逸输出目录，已拒绝: {originalPermalink}");
+            }
+        }
     }
 
     private static string GetOutputPath(string relPermalink, string outputPath)
@@ -789,13 +1056,9 @@ public sealed partial class SiteBuilder
         }
 
         // permalink 里的 slug 源自 front matter（用户可控），含 ".." 时会写出输出目录之外——
-        // 组合后做前缀校验，越界即 fail loud（补尾分隔符防兄弟目录前缀误判）
+        // 段校验 fail loud（B5.7：替代 GetFullPath 前缀校验，零路径规范化）
         var combined = Path.Combine(outputPath, path);
-        var outputRoot = OutputRootPrefix(outputPath);
-        if (!Path.GetFullPath(combined).StartsWith(outputRoot, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException($"页面输出路径逃逸输出目录，已拒绝: {relPermalink}");
-        }
+        EnsureOutputRelativeSafe(path, relPermalink);
         return combined;
     }
 

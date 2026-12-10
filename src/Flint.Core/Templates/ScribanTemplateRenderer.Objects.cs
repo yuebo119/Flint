@@ -323,7 +323,7 @@ public sealed partial class ScribanTemplateRenderer
                 ? BuildPaginatorObject(page.Paginator)
                 : null;
 
-            SetValue("title", page.Title, false);
+            SetValue("title", StrictTemplateEscaper.Text(page.Title), false);
             SetValue("content", page.Content, false);
             SetValue("output_format", page.OutputFormat, false);
             SetValue("permalink", page.Permalink, false);
@@ -341,7 +341,7 @@ public sealed partial class ScribanTemplateRenderer
             SetValue("categories", page.Categories, false);
             SetValue("word_count", page.WordCount, false);
             SetValue("reading_time", ReadingMinutes(page.ReadingTime), false);
-            SetValue("description", page.Description, false);
+            SetValue("description", StrictTemplateEscaper.Text(page.Description), false);
             SetValue("summary", page.Summary, false);
             SetValue("type", page.Type, false);
             SetValue("layout", page.Layout, false);
@@ -432,7 +432,7 @@ public sealed partial class ScribanTemplateRenderer
             SetValue("Scratch", store, false);
 
             // Hugo 兼容别名（大写开头）
-            SetValue("Title", page.Title, false);
+            SetValue("Title", StrictTemplateEscaper.Text(page.Title), false);
             SetValue("Content", page.Content, false);
             SetValue("Permalink", page.Permalink, false);
             SetValue("RelPermalink", page.RelPermalink, false);
@@ -506,6 +506,42 @@ public sealed partial class ScribanTemplateRenderer
                 var chain = new List<FlintPageContext>();
                 var selfRel = _page.RelPermalink ?? "/";
                 var allPages = _siteAllPages ?? ScribanTemplateRenderer.CurrentSitePages;
+
+                // B4.3：页面索引快路径——逐级截断路径查表（O(深度)），
+                // 原实现每页对全站页面做 Where 扫描（N 页即 O(N²)）。
+                // 仅在闭包页面集与当前构建全量集同一引用时启用（否则走旧扫描）
+                var pageIndex = Flint.Core.Site.BuildRenderStateAccess.GetPageIndex();
+                if (pageIndex is not null &&
+                    ReferenceEquals(allPages, ScribanTemplateRenderer.CurrentSitePages) &&
+                    !string.Equals(_page.Kind, "home", StringComparison.OrdinalIgnoreCase))
+                {
+                    var rel = selfRel.TrimEnd('/');
+                    while (rel.Length > 1)
+                    {
+                        var cut = rel.LastIndexOf('/');
+                        if (cut < 0)
+                        {
+                            break;
+                        }
+                        rel = rel[..cut];
+                        if (rel.Length == 0)
+                        {
+                            break;
+                        }
+                        if (pageIndex.ByPath.TryGetValue(rel, out var ancestor) &&
+                            !ReferenceEquals(ancestor, _page) &&
+                            ancestor.Kind is "section" or "taxonomy")
+                        {
+                            chain.Add(ancestor);
+                        }
+                    }
+                    if (pageIndex.Home is { } homePage)
+                    {
+                        chain.Add(homePage);
+                    }
+                    return _containerChain = chain;
+                }
+
                 if (allPages is not null &&
                     !string.Equals(_page.Kind, "home", StringComparison.OrdinalIgnoreCase))
                 {
@@ -661,7 +697,11 @@ public sealed partial class ScribanTemplateRenderer
             // 故从成员字典里摘出来，统一走这里以便记录访问
             if (member is "paginator" or "Paginator")
             {
-                ScribanTemplateRenderer.NotePaginateInvoked(_page.RelPermalink);
+                // 登记键必须与产出端查询键同源（列表根）：term/taxonomy 的第 N 页
+                // RelPermalink 带 /page/N/ 后缀，而 /page/N/ 产出查询用列表根——
+                // 用 Paginator.BaseRelPermalink 归一（B1.4 调查发现）
+                ScribanTemplateRenderer.NotePaginateInvoked(
+                    _page.Paginator?.BaseRelPermalink ?? _page.RelPermalink);
                 // 模板自己调过 `.Paginate` 时，Hugo 的 `.Paginator` 返回**那一次创建**的
                 // 分页器（`.Paginate` 会改写该页的 paginator）；只有模板没调过才用
                 // 构建期预绑定的隐式分页器。两者集合可能不同（stack 的 home：模板传空集
@@ -1144,7 +1184,9 @@ public sealed partial class ScribanTemplateRenderer
         {
             // 记录"本列表页被模板分页"——站点渲染据此决定是否产 /page/N/
             //（Hugo 语义：分页页由模板调用驱动，不是站点级预生成）
-            ScribanTemplateRenderer.NotePaginateInvoked(page.RelPermalink);
+            // 同 .Paginator 分支：登记列表根（第 N 页的带后缀路径会与产出端查询 key 不一致）
+            ScribanTemplateRenderer.NotePaginateInvoked(
+                page.Paginator?.BaseRelPermalink ?? page.RelPermalink);
 
             // **显式集合**：Hugo 的 `.Paginate $pages` 按传入集合分页（页数、每页内容
             // 都以它为准）。旧实现丢弃实参、恒按当前页 Pages → 主题传
@@ -1626,15 +1668,44 @@ public sealed partial class ScribanTemplateRenderer
             var staticPages = ScribanTemplateRenderer.CurrentSitePages;
             var first = pages;
             var second = staticPages is null || ReferenceEquals(staticPages, pages) ? null : staticPages;
+            // B4.3：当前构建页面集合走索引查表；闭包集合与它不同集时仍走线性
+            // 查找（快照语义保持）
+            var pageIndex = Flint.Core.Site.BuildRenderStateAccess.GetPageIndex();
 
-            FlintPageContext? found = first is { Count: > 0 } ? Search(first, a0, a1) : null;
-            found ??= second is { Count: > 0 } ? Search(second, a0, a1) : null;
+            FlintPageContext? found = null;
+            if (pageIndex is not null && ReferenceEquals(first, staticPages))
+            {
+                found = QueryIndex(pageIndex, a0, a1);
+            }
+            // 索引未命中回退线性查找：子路径构建的 GetPage 接受内容根路径
+            //（"posts" 对 /blog/posts），归一化键覆盖不到时必须保持原语义
+            if (found is null && first is { Count: > 0 })
+            {
+                found = Search(first, a0, a1);
+            }
+            if (found is null && second is { Count: > 0 })
+            {
+                found = Search(second, a0, a1);
+            }
             // 最后查分类/词条查找注册表：词条页在第 9 构建阶段才渲染，列表模板
             // （loveit 的 summary 按 "/categories/xxx"、"/tags/xxx" 查找）执行时它们
             // 还不在任何页面列表里。注册表由第 7 阶段用分类数据预建（最小投影）
             found ??= SearchTaxonomyLookup(a0, a1);
 
             return found is null ? null : CreatePageObject(found);
+        }
+
+        /// <summary>索引查询（B4.3）：a1 非空按 kind|名；否则按归一化路径</summary>
+        private static FlintPageContext? QueryIndex(
+            Flint.Core.Site.PageLookupIndex index, string a0, string? a1)
+        {
+            if (a1 is not null)
+            {
+                return index.ByKindName.TryGetValue($"{a0}|{a1}", out var byKind) ? byKind : null;
+            }
+
+            var key = a0.Trim().Trim('/');
+            return index.ByPath.TryGetValue(key.Length == 0 ? "/" : key, out var byPath) ? byPath : null;
         }
 
         /// <summary>
@@ -2017,8 +2088,8 @@ public sealed partial class ScribanTemplateRenderer
             o[name.Length > 0 ? char.ToUpperInvariant(name[0]) + name[1..] : name] = value;
         }
 
-        SetBoth("title", page.Title);
-        SetBoth("description", page.Description);
+        SetBoth("title", StrictTemplateEscaper.Text(page.Title));
+        SetBoth("description", StrictTemplateEscaper.Text(page.Description));
         // summary 只投影**显式 front matter**值（探针 v0.166：自动摘要不进 .Params，
         // narrow 首页 meta description、clarity 摘要钩子依赖该判定）
         SetBoth("summary", page.ExplicitSummary);
@@ -2136,15 +2207,15 @@ public sealed partial class ScribanTemplateRenderer
             // RelPermalink 为相对路径（对齐 Hugo .RelPermalink 语义）——主题把它
             // 放进 href 或与锚点拼接时，绝对 URL 会产出错误链接
             var rel = ToRelPermalink(term.Permalink);
-            SetValue("title", term.Name, false);
-            SetValue("name", term.Name, false);
+            SetValue("title", StrictTemplateEscaper.Text(term.Name), false);
+            SetValue("name", StrictTemplateEscaper.Text(term.Name), false);
             SetValue("rel_permalink", rel, false);
             SetValue("permalink", term.Permalink, false);
             SetValue("count", term.Count, false);
             SetValue("slug", term.Slug, false);
 
-            SetValue("Title", term.Name, false);
-            SetValue("Name", term.Name, false);
+            SetValue("Title", StrictTemplateEscaper.Text(term.Name), false);
+            SetValue("Name", StrictTemplateEscaper.Text(term.Name), false);
             SetValue("RelPermalink", rel, false);
             SetValue("Permalink", term.Permalink, false);
             SetValue("Count", term.Count, false);
@@ -2242,9 +2313,12 @@ public sealed partial class ScribanTemplateRenderer
             string.Equals(p.Kind, "home", StringComparison.OrdinalIgnoreCase));
         var lazyHome = homePage is null ? null : (object)CreatePageObject(homePage);
 
+        // 菜单投影单实例：menus/Menus 两个别名共用一份按页缓存（B1.12）
+        var menusObject = CreateMenusObject(site.Menus);
+
         return new DependencyTrackingScriptObject
         {
-            ["title"] = site.Title,
+            ["title"] = StrictTemplateEscaper.Text(site.Title),
             ["base_url"] = site.BaseURL,
             ["home"] = lazyHome,
             ["Home"] = lazyHome,
@@ -2263,7 +2337,7 @@ public sealed partial class ScribanTemplateRenderer
             ["pages"] = lazyPages,
             ["regular_pages"] = lazyRegularPages,
             ["taxonomies"] = lazyTaxonomies,
-            ["menus"] = CreateMenusObject(site.Menus),
+            ["menus"] = menusObject,
             ["paginator"] = BuildPaginatorObject(site),
             ["config"] = site.Config,
             ["data"] = site.Data,
@@ -2293,13 +2367,13 @@ public sealed partial class ScribanTemplateRenderer
             ["mainsections"] = siteMainSections,
 
             // Hugo 兼容别名
-            ["Title"] = site.Title,
+            ["Title"] = StrictTemplateEscaper.Text(site.Title),
             ["BaseURL"] = site.BaseURL,
             ["Language"] = site.Language,
             ["Pages"] = lazyPages,
             ["RegularPages"] = lazyRegularPages,
             ["Taxonomies"] = lazyTaxonomies,
-            ["Menus"] = CreateMenusObject(site.Menus),
+            ["Menus"] = menusObject,
             ["Config"] = site.Config,
             ["Data"] = site.Data,
             ["Params"] = BuildParamsObject(site.Params),
@@ -2412,7 +2486,8 @@ public sealed partial class ScribanTemplateRenderer
     {
         IReadOnlyDictionary<string, object> dict => BuildParamsObject(dict),
         IList<object> list => new ScriptArray(list.Select(WrapParamValue)),
-        _ => value
+        // B0.4：严格模式下字符串实体化（字典/列表已由上面两分支递归）
+        _ => StrictTemplateEscaper.Value(value)
     };
 
     /// <summary>camelCase/PascalCase 键 → snake_case（mainSections → main_sections）</summary>
@@ -2757,13 +2832,13 @@ public sealed partial class ScribanTemplateRenderer
         {
             _term = term;
             // 设置基本属性（不需要转换页面）
-            SetValue("name", term.Name, false);
+            SetValue("name", StrictTemplateEscaper.Text(term.Name), false);
             SetValue("slug", term.Slug, false);
             SetValue("count", term.Count, false);
             SetValue("permalink", term.Permalink, false);
 
             // Hugo 兼容
-            SetValue("Name", term.Name, false);
+            SetValue("Name", StrictTemplateEscaper.Text(term.Name), false);
             SetValue("Slug", term.Slug, false);
             SetValue("Count", term.Count, false);
             SetValue("Permalink", term.Permalink, false);
@@ -2832,12 +2907,75 @@ public sealed partial class ScribanTemplateRenderer
 
     private static ScriptObject CreateMenusObject(FlintMenuCollection menus)
     {
-        var obj = new ScriptObject();
-        foreach (var (name, items) in menus.Menus)
+        return new MenuCollectionProjection(menus);
+    }
+
+    /// <summary>
+    /// 菜单集合投影（B1.12）：成员读取按**当前渲染页**重算 <c>is_active</c>。
+    /// 站点对象全构建共享（SharedSiteObjects），构造时无法知道正在渲染哪一页，
+    /// 故在 <see cref="ScriptObject.TryGetValue"/> 拦截菜单名成员，按
+    /// 「当前页 + 菜单名」缓存投影列表（同页多次读取只建一次；缓存上限
+    /// 256 条，超出清空重建，万页构建下内存不膨胀）
+    /// </summary>
+    private sealed class MenuCollectionProjection : ScriptObject
+    {
+        private const int MaxCacheEntries = 256;
+        private readonly FlintMenuCollection _menus;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, MenuItemsList> _cache =
+            new(StringComparer.Ordinal);
+
+        public MenuCollectionProjection(FlintMenuCollection menus)
         {
-            obj[name] = new MenuItemsList(items.Select(CreateMenuItemObject).ToList());
+            _menus = menus;
+            // 菜单名登记进基表：Contains/GetMembers/序列化等不走 TryGetValue 的
+            // 路径也要看到菜单名。基表值是无 active 的基线，正常成员读取由
+            // TryGetValue 拦截返回按页投影版本
+            foreach (var (name, items) in menus.Menus)
+            {
+                SetValue(name, BuildItemsList(items, currentPath: null), readOnly: false);
+            }
         }
-        return obj;
+
+        public override bool TryGetValue(
+            Scriban.TemplateContext? context, SourceSpan span, string member, out object? value)
+        {
+            if (_menus.Menus.ContainsKey(member))
+            {
+                value = Projected(member);
+                return true;
+            }
+            return base.TryGetValue(context, span, member, out value);
+        }
+
+        private MenuItemsList Projected(string name)
+        {
+            var page = Flint.Core.Site.BuildRenderStateAccess.GetCurrentPageRelPermalink();
+            var key = string.Concat(page ?? "", "\u0000", name);
+            if (_cache.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+            if (_cache.Count >= MaxCacheEntries)
+            {
+                _cache.Clear();
+            }
+            var list = _menus.Menus.TryGetValue(name, out var items)
+                ? BuildItemsList(items, page)
+                : new MenuItemsList([]);
+            _cache[key] = list;
+            return list;
+        }
+
+        private static MenuItemsList BuildItemsList(
+            IReadOnlyList<FlintMenuItem> items, string? currentPath)
+        {
+            var list = new List<ScriptObject>(items.Count);
+            foreach (var item in items)
+            {
+                list.Add(CreateMenuItemObject(item, currentPath));
+            }
+            return new MenuItemsList(list);
+        }
     }
 
     /// <summary>
@@ -3119,32 +3257,36 @@ public sealed partial class ScribanTemplateRenderer
         }
     }
 
-    private static ScriptObject CreateMenuItemObject(FlintMenuItem item)
+    private static ScriptObject CreateMenuItemObject(FlintMenuItem item, string? currentPath)
     {
+        // B1.12：active 按当前渲染页现算（与 Fluid 侧 ActiveMenuItems 同一规则）
+        var isActive = Flint.Core.Site.MenuBuilder.ComputeIsActive(item.URL, currentPath);
         return new ScriptObject
         {
-            ["name"] = item.Name,
+            ["name"] = StrictTemplateEscaper.Text(item.Name),
             ["url"] = item.URL,
             ["weight"] = item.Weight,
             ["identifier"] = item.Identifier,
             ["parent"] = item.Parent,
             ["pre"] = item.Pre,
             ["post"] = item.Post,
-            ["children"] = item.Children.Select(CreateMenuItemObject).ToList(),
+            ["children"] = item.Children.Select(c => CreateMenuItemObject(c, currentPath)).ToList(),
             ["has_children"] = item.HasChildren,
-            ["is_active"] = item.IsActive,
+            ["has_page"] = item.HasPage,
+            ["is_active"] = isActive,
 
             // Hugo 兼容
-            ["Name"] = item.Name,
+            ["Name"] = StrictTemplateEscaper.Text(item.Name),
             ["URL"] = item.URL,
             ["Weight"] = item.Weight,
             ["Identifier"] = item.Identifier,
             ["Parent"] = item.Parent,
             ["Pre"] = item.Pre,
             ["Post"] = item.Post,
-            ["Children"] = item.Children.Select(CreateMenuItemObject).ToList(),
+            ["Children"] = item.Children.Select(c => CreateMenuItemObject(c, currentPath)).ToList(),
             ["HasChildren"] = item.HasChildren,
-            ["IsActive"] = item.IsActive,
+            ["HasPage"] = item.HasPage,
+            ["IsActive"] = isActive,
         };
     }
 

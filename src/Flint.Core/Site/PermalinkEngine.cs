@@ -126,9 +126,12 @@ internal static class PermalinkEngine
         string sourcePath,
         string contentDir)
     {
-        // :section/:sections 从源路径目录链推算：取路径中最后一个 "content"
-        // 目录段之后的部分（不依赖调用方传内容根）
+        // :section/:sections 从源路径目录链推算：取路径中最后一个**内容目录段**
+        // 之后的部分。内容目录名来自配置（contentDir，默认 content）——原实现
+        // 硬编码 "content"，配置 contentDir = "docs" 时展开为空、permalink 塌陷
+        // 并可互相覆盖（D18/B1.12）
         var sections = Array.Empty<string>();
+        var sectionDirName = string.IsNullOrEmpty(contentDir) ? "content" : contentDir;
         if (!string.IsNullOrEmpty(sourcePath))
         {
             var dir = Path.GetDirectoryName(Path.GetFullPath(sourcePath));
@@ -136,7 +139,7 @@ internal static class PermalinkEngine
             {
                 var parts = dir.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
                 var contentIndex = Array.FindLastIndex(
-                    parts, p => p.Equals("content", StringComparison.OrdinalIgnoreCase));
+                    parts, p => p.Equals(sectionDirName, StringComparison.OrdinalIgnoreCase));
                 if (contentIndex >= 0 && contentIndex + 1 < parts.Length)
                 {
                     sections = parts[(contentIndex + 1)..];

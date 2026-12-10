@@ -8,6 +8,7 @@ using System.Net.WebSockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Flint.Core.Abstractions;
+using Flint.Core.Configuration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -29,6 +30,12 @@ public sealed class DevServer : IDevServer, IDisposable
     private CancellationTokenSource? _cts;
     private WebApplication? _app;
     private bool _isDisposed;
+
+    /// <summary>
+    /// 配置快照（B6.2）：serve 的内容保存事件复用该配置，不再每事件重新解析；
+    /// 配置类事件（顶层 flint./config./hugo. 或 config/ 目录）命中时重载
+    /// </summary>
+    private SiteConfig? _cachedConfig;
 
     /// <inheritdoc />
     public bool IsRunning { get; private set; }
@@ -152,6 +159,21 @@ public sealed class DevServer : IDevServer, IDisposable
 
     private async Task InitialBuildAsync(DevServerOptions options, CancellationToken cancellationToken)
     {
+        // B6.2：首次构建即建立配置快照（调用方已加载则直接复用）。
+        // 目录无配置文件时不对抗（最小站点/测试构造）：留空交由 SiteBuilder 处理
+        _cachedConfig = options.PreloadedConfig;
+        if (_cachedConfig is null)
+        {
+            try
+            {
+                _cachedConfig = await new ConfigLoader().AutoLoadAsync(
+                    options.SourcePath, cancellationToken);
+            }
+            catch (FileNotFoundException)
+            {
+                _cachedConfig = null;
+            }
+        }
         var buildOptions = new Models.BuildOptions
         {
             SourcePath = options.SourcePath,
@@ -159,9 +181,10 @@ public sealed class DevServer : IDevServer, IDisposable
             IncludeDrafts = options.IncludeDrafts,
             IncludeFuture = options.IncludeFuture,
             Parallelism = Environment.ProcessorCount,
-            PreloadedConfig = options.PreloadedConfig,
+            PreloadedConfig = _cachedConfig,
             // serve --cache：首次全量构建的扫描段走持久缓存（大语料省秒级）
-            CachePath = options.CachePath
+            CachePath = options.CachePath,
+            OptimizeStaticImages = options.OptimizeStaticImages
         };
 
         var result = await _siteBuilder.BuildAsync(buildOptions, cancellationToken);
@@ -188,6 +211,13 @@ public sealed class DevServer : IDevServer, IDisposable
                 var outputRoot = Path.GetFullPath(options.OutputPath)
                     .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
                     + Path.DirectorySeparatorChar;
+                // 缓存目录同样排除（D41）：默认开启持久缓存后，每次构建写
+                // content.blob/output.blob 会再次触发监视，形成构建反馈循环
+                var cacheRoot = string.IsNullOrEmpty(options.CachePath)
+                    ? null
+                    : Path.GetFullPath(options.CachePath)
+                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                        + Path.DirectorySeparatorChar;
                 // mass edit 防护（对齐 Hugo Batcher 思路）：短窗口内事件数超阈值（git checkout/
                 // 切分支/批量保存）→ 停止逐事件增量，改为 2 秒节流的全量重建
                 var recentEvents = new Queue<DateTimeOffset>();
@@ -196,51 +226,103 @@ public sealed class DevServer : IDevServer, IDisposable
                 const int massEditThreshold = 50;
                 var massEditMode = false;
 
-                await foreach (var evt in _fileWatcher!.WatchAsync(options.SourcePath, cancellationToken))
+                // B1.10：风暴期用「事件读取 vs 2.5s 空闲计时」竞速——最后一笔改动落在
+                // 节流窗口内且之后无新事件时，空闲计时器补一次全量重建（原实现永不构建）
+                FileChangeEvent? lastMassEditEvent = null;
+                var enumerator = _fileWatcher!
+                    .WatchAsync(options.SourcePath, cancellationToken)
+                    .GetAsyncEnumerator(cancellationToken);
+                try
                 {
-                    // 排除输出目录内的事件：初始/增量构建写入 public/** 会再次触发监视，
-                    // 形成构建反馈循环
-                    if (evt.Path.StartsWith(outputRoot, StringComparison.OrdinalIgnoreCase))
-                        continue;
-
-                    // 10 秒滑动窗口事件计数
-                    var now = DateTimeOffset.Now;
-                    recentEvents.Enqueue(now);
-                    while (recentEvents.Count > 0 && now - recentEvents.Peek() > TimeSpan.FromSeconds(10))
+                    Task<bool>? pendingMove = null;
+                    while (!cancellationToken.IsCancellationRequested)
                     {
-                        recentEvents.Dequeue();
-                    }
-
-                    if (!massEditMode && recentEvents.Count > massEditThreshold)
-                    {
-                        massEditMode = true;
-                        await Console.Error.WriteLineAsync(
-                            $"检测到大量文件变化（10 秒内 {recentEvents.Count} 个），切换为节流全量重建模式");
-                    }
-
-                    if (massEditMode)
-                    {
-                        // 风暴结束判定：事件间隔超过节流窗口 → 退出风暴模式，
-                        // 本事件（风暴尾部改动）落到下方正常增量处理，不丢弃；
-                        // 风暴期间按 2 秒节流全量重建，窗口内中间态被合并是预期行为
-                        if (now - lastEventAt > TimeSpan.FromSeconds(2))
+                        pendingMove ??= enumerator.MoveNextAsync().AsTask();
+                        var idleDelay = massEditMode
+                            ? Task.Delay(TimeSpan.FromMilliseconds(2500), cancellationToken)
+                            : Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                        var winner = await Task.WhenAny(pendingMove, idleDelay);
+                        if (winner == idleDelay)
                         {
-                            massEditMode = false;
-                        }
-                        else
-                        {
-                            lastEventAt = now;
-                            if (now - lastFullRebuild >= TimeSpan.FromSeconds(2))
+                            if (cancellationToken.IsCancellationRequested)
                             {
-                                lastFullRebuild = now;
-                                await HandleFileChangeAsync(evt, options, cancellationToken, fullRebuild: true);
+                                break;
                             }
-                            continue;
+                            // 风暴空闲 2.5s：补跑一次全量（读取磁盘最新状态），退出风暴
+                            if (massEditMode)
+                            {
+                                massEditMode = false;
+                                if (lastMassEditEvent.HasValue)
+                                {
+                                    lastFullRebuild = DateTimeOffset.Now;
+                                    await HandleFileChangeAsync(
+                                        lastMassEditEvent.Value, options, cancellationToken, fullRebuild: true);
+                                }
+                            }
+                            continue; // pendingMove 继续等待下一事件（idleDelay 重新创建）
                         }
-                    }
 
-                    lastEventAt = now;
-                    await HandleFileChangeAsync(evt, options, cancellationToken);
+                        if (!await pendingMove)
+                        {
+                            break; // 事件流结束
+                        }
+                        pendingMove = null;
+                        var evt = enumerator.Current;
+
+                        // 排除输出目录内的事件：初始/增量构建写入 public/** 会再次触发监视，
+                        // 形成构建反馈循环
+                        if (evt.Path.StartsWith(outputRoot, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        // 缓存目录同理（content.blob/output.blob 写盘不构成站点变更）
+                        if (cacheRoot is not null &&
+                            evt.Path.StartsWith(cacheRoot, StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        // 10 秒滑动窗口事件计数
+                        var now = DateTimeOffset.Now;
+                        recentEvents.Enqueue(now);
+                        while (recentEvents.Count > 0 && now - recentEvents.Peek() > TimeSpan.FromSeconds(10))
+                        {
+                            recentEvents.Dequeue();
+                        }
+
+                        if (!massEditMode && recentEvents.Count > massEditThreshold)
+                        {
+                            massEditMode = true;
+                            await Console.Error.WriteLineAsync(
+                                $"检测到大量文件变化（10 秒内 {recentEvents.Count} 个），切换为节流全量重建模式");
+                        }
+
+                        if (massEditMode)
+                        {
+                            // 风暴结束判定：事件间隔超过节流窗口 → 退出风暴模式，
+                            // 本事件（风暴尾部改动）落到下方正常增量处理，不丢弃；
+                            // 风暴期间按 2 秒节流全量重建，窗口内中间态被合并是预期行为
+                            if (now - lastEventAt > TimeSpan.FromSeconds(2))
+                            {
+                                massEditMode = false;
+                            }
+                            else
+                            {
+                                lastEventAt = now;
+                                lastMassEditEvent = evt;
+                                if (now - lastFullRebuild >= TimeSpan.FromSeconds(2))
+                                {
+                                    lastFullRebuild = now;
+                                    await HandleFileChangeAsync(evt, options, cancellationToken, fullRebuild: true);
+                                }
+                                continue;
+                            }
+                        }
+
+                        lastEventAt = now;
+                        lastMassEditEvent = evt;
+                        await HandleFileChangeAsync(evt, options, cancellationToken);
+                    }
+                }
+                finally
+                {
+                    await enumerator.DisposeAsync();
                 }
             }
             catch (OperationCanceledException) { }
@@ -268,6 +350,19 @@ public sealed class DevServer : IDevServer, IDisposable
 
         try
         {
+            // B6.2：配置事件驱动重载；其余事件复用快照（内容保存不再解析配置）
+            if (IsConfigPath(evt.Path, options.SourcePath))
+            {
+                try
+                {
+                    _cachedConfig = await new ConfigLoader().AutoLoadAsync(
+                        options.SourcePath, cancellationToken);
+                }
+                catch (FileNotFoundException)
+                {
+                    _cachedConfig = null; // 配置被删：交给 SiteBuilder 报错
+                }
+            }
             var buildOptions = new Models.BuildOptions
             {
                 SourcePath = options.SourcePath,
@@ -275,25 +370,33 @@ public sealed class DevServer : IDevServer, IDisposable
                 IncludeDrafts = options.IncludeDrafts,
                 IncludeFuture = options.IncludeFuture,
                 Parallelism = Environment.ProcessorCount,
+                PreloadedConfig = _cachedConfig,
                 // fast render mode（T4.4）：模板变化的增量构建只重渲染浏览器访问中的页面
                 PreferredUrls = options.FastRenderMode ? _recentUrls.Snapshot() : null,
                 // serve --cache：模板变化/mass edit 触发的全量重建同样走持久缓存
                 // （内容未变时全命中零写盘；增量路径不扫描，此键无副作用）
-                CachePath = options.CachePath
+                CachePath = options.CachePath,
+                OptimizeStaticImages = options.OptimizeStaticImages
             };
 
             // 模板/配置/数据文件变化影响全站（首页、分类页等非内容页面也依赖它们），走全量重建；
             // mass edit 风暴期同样全量（合并窗口内全部变化）；其余内容/资源变化走增量构建
+            var changedFiles = evt.ChangeType == FileChangeType.Renamed && evt.OldPath is { } oldPath
+                ? new[] { evt.Path, oldPath }
+                : new[] { evt.Path };
             var result = fullRebuild || IsGlobalChange(evt.Path, options.SourcePath)
                 ? await _siteBuilder.BuildAsync(buildOptions, cancellationToken)
-                : await _siteBuilder.IncrementalBuildAsync(buildOptions, [evt.Path], cancellationToken);
+                : await _siteBuilder.IncrementalBuildAsync(buildOptions, changedFiles, cancellationToken);
             stopwatch.Stop();
 
             if (result.Success)
             {
                 var ext = Path.GetExtension(evt.Path).ToLowerInvariant();
                 if (ext is ".css" or ".scss" or ".sass")
-                    await _liveReloadNotifier.NotifyCssUpdateAsync(evt.Path, cancellationToken);
+                    // B1.11：消息携带站点相对 URL（/css/main.css）——前端按
+                    // link.href.includes(path) 匹配；此前传本机绝对路径永不命中，
+                    // 且绝对路径被广播进浏览器
+                    await _liveReloadNotifier.NotifyCssUpdateAsync(ToCssRelUrl(evt.Path), cancellationToken);
                 else
                     await _liveReloadNotifier.NotifyReloadAsync(cancellationToken);
 
@@ -333,6 +436,60 @@ public sealed class DevServer : IDevServer, IDisposable
 
         var originHost = uri.IsDefaultPort ? uri.Host : $"{uri.Host}:{uri.Port}";
         return string.Equals(originHost, hostHeader, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// CSS 热更新消息的站点相对 URL（B1.11）：static/css/main.css → /css/main.css，
+    /// assets/styles/x.scss → /styles/x.css。前端用 link.href.includes(url) 匹配，
+    /// 传本机绝对路径永不命中（且会把绝对路径广播进浏览器）
+    /// </summary>
+    internal static string ToCssRelUrl(string sourcePath)
+    {
+        var normalized = sourcePath.Replace('\\', '/');
+        foreach (var marker in new[] { "/static/", "/assets/" })
+        {
+            var index = normalized.LastIndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (index >= 0)
+            {
+                return "/" + normalized[(index + marker.Length)..];
+            }
+        }
+        return "/" + Path.GetFileName(normalized);
+    }
+
+    /// <summary>
+    /// 是否为配置类路径（B6.2）：顶层 flint./config./hugo. 文件或 config/ 目录段
+    /// </summary>
+    internal static bool IsConfigPath(string path, string sourcePath)
+    {
+        var normalized = Path.GetFullPath(path);
+        var root = Path.GetFullPath(sourcePath);
+        if (!root.EndsWith(Path.DirectorySeparatorChar))
+        {
+            root += Path.DirectorySeparatorChar;
+        }
+        if (!normalized.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var relative = normalized[root.Length..];
+        var segments = relative.Split(
+            Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0)
+        {
+            return false;
+        }
+
+        var fileName = segments[^1];
+        if (segments.Length == 1 &&
+            (fileName.StartsWith("flint.", StringComparison.OrdinalIgnoreCase)
+             || fileName.StartsWith("config.", StringComparison.OrdinalIgnoreCase)
+             || fileName.StartsWith("hugo.", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+        return string.Equals(segments[0], "config", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -377,8 +534,13 @@ public sealed class DevServer : IDevServer, IDisposable
         }
 
         // layouts 目录不再全量（T4.2）：模板变化由依赖图反查受影响页 + section/home/分类页
-        // 重渲染覆盖（IncrementalBuildAsync）；data/archetypes 变化影响面广，维持全量
-        return segments[0] is "data" or "archetypes";
+        // 重渲染覆盖（IncrementalBuildAsync）；data/archetypes/config/i18n 变化影响面广，
+        // 维持全量。config/ 目录式配置与 i18n/ 翻译表是增量路径的全局 identity（D02 同步，
+        // 两处判定必须同源，否则改了配置不生效或翻译表被当资源发布）
+        return string.Equals(segments[0], "data", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(segments[0], "archetypes", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(segments[0], "config", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(segments[0], "i18n", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task StartKestrelServerAsync(DevServerOptions options, int port, CancellationToken cancellationToken)

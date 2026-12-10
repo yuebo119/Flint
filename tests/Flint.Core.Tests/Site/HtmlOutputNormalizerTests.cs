@@ -14,6 +14,59 @@ namespace Flint.Core.Tests.Site;
 /// <summary>HTML 输出规范化（注释剥离）</summary>
 public class HtmlOutputNormalizerTests
 {
+    // ---- B5.2 手写扫描与正则参考实现对拍 ----
+
+    /// <summary>参考实现：B5.2 之前的两遍正则逻辑（对拍基准，不参与生产路径）</summary>
+    private static string NormalizeByRegexReference(string html)
+    {
+        if (string.IsNullOrEmpty(html) || !html.Contains("<!--", StringComparison.Ordinal))
+        {
+            return html;
+        }
+
+        var conditional = new System.Text.RegularExpressions.Regex(
+            @"<!--\[if[^\]>]*\]\s*>\s*-->|<!--\[if[^\]>]*\]>|<!--\s*<!\[endif\]\s*-->|<!\[endif\]\s*-->");
+        var segment = new System.Text.RegularExpressions.Regex(
+            @"(?s)<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>|<!--(?!\[if).*?-->");
+
+        html = conditional.Replace(html, "");
+        html = segment.Replace(html, static m =>
+            m.Value.StartsWith("<!--", StringComparison.Ordinal) ? "" : m.Value);
+        return html;
+    }
+
+    public static System.Collections.Generic.IEnumerable<object?[]> NormalizerSamples()
+    {
+        yield return new object?[] { "" };
+        yield return new object?[] { "plain text" };
+        yield return new object?[] { "<!-- c -->" };
+        yield return new object?[] { "a<!-- c -->b" };
+        yield return new object?[] { "<!--[if lt IE 9]><script src=\"x.js\"></script><![endif]-->" };
+        yield return new object?[] { "<!--[if !IE]> -->hidden<!-- <![endif]-->" };
+        yield return new object?[] { "<script>var a='<!--';</script><!-- c -->" };
+        yield return new object?[] { "<style>a{}</style><!--[if IE]>x<![endif]-->" };
+        yield return new object?[] { "<script>unclosed <!-- x" };
+        yield return new object?[] { "<!-- unclosed" };
+        yield return new object?[] { "<style>s</style><script>j</script><!-- d -->tail" };
+        yield return new object?[] { "<p>a<!-- one -->b<!-- two -->c</p>" };
+    }
+
+    [Theory]
+    [MemberData(nameof(NormalizerSamples))]
+    public void 手写扫描与正则参考实现输出一致(string html)
+    {
+        Assert.Equal(NormalizeByRegexReference(html), HtmlOutputNormalizer.Normalize(html));
+    }
+
+    [Theory]
+    [MemberData(nameof(NormalizerSamples))]
+    public void 手写扫描对样本幂等(string html)
+    {
+        var once = HtmlOutputNormalizer.Normalize(html);
+        var twice = HtmlOutputNormalizer.Normalize(once);
+        Assert.Equal(once, twice);
+    }
+
     [Fact]
     public void 普通注释被剥离()
     {

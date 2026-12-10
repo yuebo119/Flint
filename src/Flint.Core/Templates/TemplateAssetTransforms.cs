@@ -180,11 +180,17 @@ public static class TemplateAssetTransforms
     // 真解码→变换→编码，产物尺寸真实。解码白名单与 ImageProcessor 一致
     //（3.1.12 的 6 个安全公告里 4 个在 TIFF 路径，白名单是攻击面缓解，两处必须同步）。
 
-    /// <summary>变换结果构建内缓存：同一变换（op+spec+源内容指纹）全构建只处理
-    /// 一次（同一头像被多页引用的常见形态）；跨构建持久化由 --cache 的
-    /// "未变化产物免写盘"承担</summary>
+    /// <summary>变换结果构建内缓存：同一变换（op+spec+资源名+baseUrl+源内容指纹）
+    /// 全构建只处理一次（同一头像被多页引用的常见形态）；跨构建持久化由 --cache 的
+    /// "未变化产物免写盘"承担。
+    /// **键必须含资源名与 baseUrl**（D03 修复）：原实现只按内容指纹——
+    /// 内容相同的两个不同路径资源会命中同一条目，返回第一个资源的 URL，
+    /// 站点产物交叉引用；多站点同进程时不同 baseUrl 的前缀也会串写</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, TemplateResource>
         ImageTransformCache = new();
+
+    /// <summary>变换缓存条目上限：长驻进程（serve）里内容寻址键只增不减，超限整体清空</summary>
+    private const int MaxImageTransformCacheEntries = 2048;
 
     /// <summary>
     /// 图像几何变换（resize/fit/fill/crop）：真像素处理，产物内容指纹命名。
@@ -227,10 +233,16 @@ public static class TemplateAssetTransforms
             return null;
         }
 
-        // 缓存 key：op + spec + 源内容指纹（前 16 字节 hex）
+        // 缓存 key：op + spec + 资源名 + baseUrl + 源内容指纹（前 16 字节 hex）。
+        // 资源名/baseUrl 进键是 D03 修复的核心：同内容的两个资源不能共享条目
         Span<byte> hash = stackalloc byte[32];
         System.Security.Cryptography.SHA256.HashData(sourceBytes.Span, hash);
-        var key = opName + "|" + spec + "|" + Convert.ToHexString(hash[..16]);
+        var key = opName + "|" + spec + "|" + resource.Name + "|" + baseUrl
+                  + "|" + Convert.ToHexString(hash[..16]);
+        if (ImageTransformCache.Count >= MaxImageTransformCacheEntries)
+        {
+            ImageTransformCache.Clear();
+        }
         return ImageTransformCache.GetOrAdd(key,
             _ => ProcessImage(resource, opName, parsed, baseUrl, sourceBytes));
     }

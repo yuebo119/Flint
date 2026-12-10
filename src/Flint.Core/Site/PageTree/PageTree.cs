@@ -197,6 +197,9 @@ public sealed class PageTree
     /// 规范化树 key：小写、Unix 斜杠、剥内容扩展名、前导 /、无尾 /；
     /// 空串与 "/" 都是 home（对齐 Hugo cleanTreeKey 约定）
     /// </summary>
+    /// <summary>内容扩展名（长扩展在前：.markdown 必须先于 .md 判断）</summary>
+    private static readonly string[] ContentExtensions = [".markdown", ".mdown", ".md", ".html"];
+
     public static string NormalizeKey(string path)
     {
         var s = path.Replace('\\', '/').Trim().ToLowerInvariant();
@@ -205,7 +208,8 @@ public sealed class PageTree
         s = s.TrimStart('.', '/', ' ');
 
         // 剥内容扩展名（仅已知内容扩展，资源扩展保留语义由调用方处理）
-        foreach (var ext in new[] { ".markdown", ".mdown", ".md", ".html" })
+        // 扩展名表为静态字段：原实现每节点调用都分配一个新数组（B5.3）
+        foreach (var ext in ContentExtensions)
         {
             if (s.EndsWith(ext, StringComparison.Ordinal))
             {
@@ -242,6 +246,17 @@ public sealed class PageTree
         var directory = Path.GetDirectoryName(normalized)?.Replace('\\', '/') ?? "";
 
         var baseName = Path.GetFileNameWithoutExtension(fileName);
+        // D11/B1.7：剥语言后缀——index.zh-cn.md / _index.zh-cn.md 必须识别为
+        // leaf/branch bundle（原实现按 "index"/"_index" 精确比较，带后缀时落入
+        // Single，语言版 section 页 kind=page、bundle 资源丢失）
+        var stemDot = baseName.IndexOf('.');
+        var stem = stemDot > 0 ? baseName[..stemDot] : baseName;
+        if (!stem.Equals("index", StringComparison.OrdinalIgnoreCase) &&
+            !stem.Equals("_index", StringComparison.OrdinalIgnoreCase))
+        {
+            stem = baseName;
+        }
+        baseName = stem;
         var isMarkdownish = fileName.EndsWith(".md", StringComparison.Ordinal)
                             || fileName.EndsWith(".markdown", StringComparison.Ordinal)
                             || fileName.EndsWith(".html", StringComparison.Ordinal);

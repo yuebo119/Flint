@@ -120,13 +120,29 @@ public sealed class ContentDiagnosticsTests
     private static readonly string SiteRoot = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "flint-site"));
 
     [Theory]
+    [InlineData("Flint.toml", true)]
+    [InlineData("config.yaml", true)]
+    [InlineData("hugo.json", true)]
+    [InlineData("config/_default/params.toml", true)]
+    [InlineData("config/production/hugo.toml", true)]
+    [InlineData("layouts/_default/single.html", false)]
+    [InlineData("data/menu.toml", false)]
+    [InlineData("content/posts/a.md", false)]
+    public void 配置类路径判定_B6_2(string relativePath, bool expected)
+    {
+        // B6.2：serve 的配置事件驱动重载（配置快照失效边界）
+        var full = Path.Combine(SiteRoot, relativePath.Replace('/', Path.DirectorySeparatorChar));
+        Assert.Equal(expected, DevServer.IsConfigPath(full, SiteRoot));
+    }
+
+    [Theory]
     [InlineData("layouts/_markup/render-link.liquid", true)]     // 渲染钩子：依赖图里没有它
     [InlineData("layouts/_markup/render-image.html", true)]
     [InlineData("layouts/post/_markup/render-heading.liquid", true)]
     [InlineData("data/menu.toml", true)]
     [InlineData("archetypes/default.md", true)]
     [InlineData("Flint.toml", true)]
-    [InlineData("config/_default/hugo.toml", false)]              // 目录式配置由单独路径处理
+    [InlineData("config/_default/hugo.toml", true)]               // 目录式配置是全站输入（D02：此前误锁为 false）
     [InlineData("layouts/_default/single.html", false)]           // 普通模板走依赖图反查
     [InlineData("content/posts/a.md", false)]
     public void 监听变更全局性判定(string relativePath, bool expected)

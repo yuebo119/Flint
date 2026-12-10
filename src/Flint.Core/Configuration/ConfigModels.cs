@@ -149,6 +149,18 @@ public sealed class SiteConfig
     public CacheConfig Caches { get; init; } = new();
 
     /// <summary>
+    /// 构建缓存开关（Flint 扩展，2026-12-09 默认开启）：<c>[build] cache = false</c>
+    /// 关闭持久内容缓存与输出写盘跳过（内容 blob、output.blob 全部不读写）
+    /// </summary>
+    public bool BuildCache { get; init; } = true;
+
+    /// <summary>
+    /// static/ 图片处理开关（Flint 扩展，默认 <c>false</c>）：static 默认原样拷贝
+    /// （对齐 Hugo）；<c>[build] optimizeStaticImages = true</c> 恢复"解码重编码"旧行为
+    /// </summary>
+    public bool OptimizeStaticImages { get; init; }
+
+    /// <summary>
     /// 是否启用 Git 信息（Hugo <c>enableGitInfo</c>）：启用后页面可用 <c>:git</c> 特殊日期源
     /// </summary>
     public bool EnableGitInfo { get; init; }
@@ -319,6 +331,13 @@ public sealed record MenuItemConfig
     /// 父菜单项标识
     /// </summary>
     public string? Parent { get; init; }
+
+    /// <summary>
+    /// 是否来自页面 front matter（Hugo 的 MenuEntry.Page 非 nil 场景）：
+    /// config 定义的菜单项无对应页面，hasMenuCurrent/IsMenuCurrent 对它们
+    /// 恒为 false（Hugo 语义，techdoc/loveit/stack 实测）
+    /// </summary>
+    public bool FromPage { get; init; }
 
     /// <summary>
     /// 前置内容
@@ -581,6 +600,15 @@ public sealed class SecurityConfig
     /// HTTP 请求超时（秒）
     /// </summary>
     public int HttpTimeout { get; init; } = 30;
+
+    /// <summary>
+    /// 模板严格转义开关（Flint 扩展，默认 <c>false</c>）：<c>[security] autoEscapeTemplates = true</c>。
+    /// 开启后 <c>safe*</c> 过滤器返回的 <see cref="Templates.SafeString"/> 原样输出，
+    /// 其余字符串按 HTML 实体转义。引擎拼接点（属性位）的编码不受此开关影响、恒常生效。
+    /// 注意：当前两个模板引擎都没有 Go html/template 的上下文分析能力，整站严格转义
+    /// 会造成 .Content/inner 二次转义——默认关，仅供内容全部由数据的站点试用
+    /// </summary>
+    public bool AutoEscapeTemplates { get; init; }
 }
 
 /// <summary>

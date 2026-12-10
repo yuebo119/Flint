@@ -121,6 +121,7 @@ public sealed partial class SiteBuilder : ISiteBuilder
         // 已删除词条的 index.xml 会一直重写、列表随编辑无限增长
         TaxonomyFeedContexts.Clear();
         InitOutputCache(options);
+        InitAssetIndex(options);
 
         // 阶段计时诊断（热点画像/优化验证基建）：FLINT_TRACE_PHASES=1 时向 stderr
         // 输出各阶段耗时；默认关闭，仅一个 bool 判断的开销
@@ -159,6 +160,9 @@ public sealed partial class SiteBuilder : ISiteBuilder
             var config = options.PreloadedConfig ?? await _configLoader.AutoLoadAsync(
                 options.SourcePath, cancellationToken);
 
+            // B0.4：严格模板转义开关随配置生效（构建级，作用域内固定）
+            BuildRenderStateAccess.SetAutoEscapeTemplates(config.Security.AutoEscapeTemplates);
+
             // 1.5 注册站点级短代码（layouts/shortcodes/*.html，对齐 Hugo"短代码即模板"；
             // 项目模板覆盖内置同名短代码）
             RegisterSiteShortcodes(options.SourcePath, config);
@@ -189,7 +193,7 @@ public sealed partial class SiteBuilder : ISiteBuilder
             // 签名顺带算出并传给 BuildSiteContext（#12 投影复用；XOR 聚合成本
             // 为一次全树 Walk，万页毫秒级）
             var siteData = await LoadSiteDataAsync(options, config.ThemeNames, config, cancellationToken);
-            var translations = Translations.Load(
+            var translations = LoadCachedTranslations(
                 options.SourcePath, config.ThemeNames, config.LanguageCode);
             // 多语言（0.4.0）：全部语言各加载一份 i18n 表（含主段回退链），
             // 供 i18n 函数按当前页语言取表；单语言站点为空字典零开销
@@ -199,7 +203,7 @@ public sealed partial class SiteBuilder : ISiteBuilder
             {
                 if (!translationsByLanguage.ContainsKey(lang))
                 {
-                    translationsByLanguage[lang] = Translations.Load(
+                    translationsByLanguage[lang] = LoadCachedTranslations(
                         options.SourcePath, config.ThemeNames, lang);
                 }
             }
@@ -238,6 +242,9 @@ public sealed partial class SiteBuilder : ISiteBuilder
             // 9. 生成分类页面
             var taxonomyPages = await GenerateTaxonomyPagesAsync(
                 taxonomies, siteContext, config, options, errors, cancellationToken);
+            // B1.4：全量构建同样刷新分类输出集合并清理陈旧产物（--clean 之外的
+            // 残留词条页/多余分页页在写盘跳过下不会被覆盖，只能显式删除）
+            RefreshTaxonomyOutputsAndCleanStale(taxonomies, config, options);
             Phase("9.分类页");
 
             // 10. 汇合资产路（T4.2：与阶段 8 并行启动，此处只等剩余部分）

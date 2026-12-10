@@ -43,7 +43,10 @@ public static class TestEnvironment
 /// 并行运行时构成竞态——曾致 ConfigLoaderTests 偶发断言失败（单跑必过）。
 /// 同集合内测试串行执行，隔离这一共享状态
 /// </summary>
-[CollectionDefinition("EnvironmentSensitive")]
+// DisableParallelization（2026-12-09）：进程环境变量是全局资源，该组测试设置
+// Flint_* 覆盖期间不能与其它 collection 并行——实测 Flint_CONTENTDIR=../../escape
+// 污染并行构建测试，报 "contentDir: 路径不能包含父目录引用 (..)"
+[CollectionDefinition("EnvironmentSensitive", DisableParallelization = true)]
 public class EnvironmentSensitiveTestGroup
 {
 }

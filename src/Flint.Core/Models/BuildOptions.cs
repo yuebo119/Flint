@@ -75,6 +75,12 @@ public sealed class BuildOptions
     public string? CachePath { get; init; }
 
     /// <summary>
+    /// 是否对 static/ 下的图片走处理管线（默认 <c>false</c>：static 原样拷贝，
+    /// 对齐 Hugo 语义；<c>build.optimizeStaticImages = true</c> 恢复旧行为）
+    /// </summary>
+    public bool OptimizeStaticImages { get; init; }
+
+    /// <summary>
     /// 是否在构建前清理输出目录（对齐 Hugo 语义：默认 <c>false</c> 不清理，
     /// <c>--clean</c> 按需全量重建）。历史默认 <c>true</c> 使每次构建
     /// 先递归删除再重写整个输出目录——实测 300 篇站点该删除段

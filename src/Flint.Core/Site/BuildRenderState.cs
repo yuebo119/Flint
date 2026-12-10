@@ -57,6 +57,67 @@ internal sealed class BuildRenderState
     /// 故由站点渲染入口统一登记
     /// </summary>
     public SiteContext? CurrentSite { get; set; }
+
+    /// <summary>
+    /// 站点页面查找索引（B4.3 PageSiteIndex）：路径 → 页面、kind|名 → 页面、
+    /// home 引用。由 <see cref="BuildRenderStateAccess.SetCurrentSitePages"/> 一次
+    /// 构建（O(N)），让 .GetPage / .Parent 链从逐页线性扫描降为查表
+    /// </summary>
+    public PageLookupIndex? PageIndex { get; set; }
+
+    /// <summary>
+    /// 严格模板转义开关（B0.4）：构建级固定值，渲染期只读。
+    /// 存在实例上使并行构建（集成测试同进程多站点）互不污染
+    /// </summary>
+    public bool AutoEscapeTemplates { get; set; }
+}
+
+/// <summary>
+/// 站点页面查找索引（B4.3）：归一化 relPermalink → 页面；kind|末段名 → 页面。
+/// 同键先到先得（与原"线性查找返回第一个匹配"语义一致）
+/// </summary>
+internal sealed class PageLookupIndex
+{
+    /// <summary>归一化路径（去尾斜杠、小写无关比较）→ 页面</summary>
+    public Dictionary<string, PageContext> ByPath { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>kind|末段名 → 页面（.GetPage "section" "posts"）</summary>
+    public Dictionary<string, PageContext> ByKindName { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>home 页（.Parent 链末端；无 home 为 null）</summary>
+    public PageContext? Home { get; set; }
+
+    public static PageLookupIndex Build(IReadOnlyList<PageContext> pages)
+    {
+        var index = new PageLookupIndex();
+        foreach (var page in pages)
+        {
+            if (string.Equals(page.Kind, "home", StringComparison.OrdinalIgnoreCase) && index.Home is null)
+            {
+                index.Home = page;
+            }
+
+            var rel = page.RelPermalink;
+            if (string.IsNullOrEmpty(rel))
+            {
+                continue;
+            }
+
+            var key = rel.TrimEnd('/');
+            if (key.Length == 0)
+            {
+                key = "/";
+            }
+            index.ByPath.TryAdd(key, page);
+
+            var name = key.Length <= 1 ? "" : key[(key.LastIndexOf('/') + 1)..];
+            if (name.Length > 0 && !string.IsNullOrEmpty(page.Kind))
+            {
+                index.ByKindName.TryAdd($"{page.Kind}|{name}", page);
+            }
+        }
+        return index;
+    }
 }
 
 /// <summary>
@@ -76,6 +137,14 @@ internal static class BuildRenderStateAccess
     private static readonly AsyncLocal<BuildRenderState> BuildScope = new();
 
     /// <summary>
+    /// 当前**渲染页**的 RelPermalink（B1.12 菜单 active 投影用）。
+    /// 与 <see cref="BuildScope"/> 分开存：构建作用域实例在并行渲染任务间共享，
+    /// 当前页必须逐任务隔离——本值由渲染入口同步前缀写入，各 Task 的
+    /// ExecutionContext 写时复制，互不串写
+    /// </summary>
+    private static readonly AsyncLocal<string?> CurrentPageRel = new();
+
+    /// <summary>
     /// 当前构建作用域。惰性创建兜底"不经 BuildAsync 直接登记/渲染"的测试直调路径；
     /// SiteBuilder 构建入口经 <see cref="BeginBuildScope"/> 显式开新作用域——
     /// 必须在入口**同步前缀**创建（首个 await 之前），后续全部 await/并行渲染子任务
@@ -86,8 +155,39 @@ internal static class BuildRenderStateAccess
     /// <summary>开新构建作用域（BuildAsync/IncrementalBuildAsync 入口同步前缀调用）</summary>
     public static void BeginBuildScope() => BuildScope.Value = new BuildRenderState();
 
+    /// <summary>
+    /// 登记当前渲染页（渲染入口 CreateScribanContext/CreateFluidContext 同步前缀调用）。
+    /// 菜单 active 投影（B1.12）读取本值：站点对象全构建共享，active 状态只能
+    /// 按"此刻渲染的是哪一页"逐页计算
+    /// </summary>
+    public static void SetCurrentPageRelPermalink(string? relPermalink) =>
+        CurrentPageRel.Value = relPermalink;
+
+    /// <summary>取当前渲染页 RelPermalink（未设置时为 null）</summary>
+    public static string? GetCurrentPageRelPermalink() => CurrentPageRel.Value;
+
+    /// <summary>
+    /// 严格模板转义开关（B0.4，<c>[security] autoEscapeTemplates</c>）：构建级固定，
+    /// 由 SiteBuilder 两入口在配置加载后设置。开启时非 HTML 文本字段
+    /// （Title/Description/Params/菜单名）在模型取值时实体转义；
+    /// Content/Summary/inner 等已渲染 HTML 与 SafeString 原样。
+    /// **存在作用域实例上**（不是进程静态）：并行构建/测试各执行流独立
+    /// </summary>
+    public static bool AutoEscapeTemplates => Scope.AutoEscapeTemplates;
+
+    /// <summary>设置严格转义开关（构建入口配置加载后调用）</summary>
+    public static void SetAutoEscapeTemplates(bool enabled) => Scope.AutoEscapeTemplates = enabled;
+
     /// <summary>登记当前构建的全量站点页面（站点渲染开始时调用）</summary>
-    public static void SetCurrentSitePages(IReadOnlyList<PageContext> pages) => Scope.CurrentSitePages = pages;
+    public static void SetCurrentSitePages(IReadOnlyList<PageContext> pages)
+    {
+        Scope.CurrentSitePages = pages;
+        // B4.3：索引随页面集合登记一次构建（O(N)），.GetPage/.Parent 查表
+        Scope.PageIndex = PageLookupIndex.Build(pages);
+    }
+
+    /// <summary>取当前构建的页面索引（未登记页面集时为 null）</summary>
+    public static PageLookupIndex? GetPageIndex() => Scope.PageIndex;
 
     /// <summary>取当前构建的全量站点页面（未登记时为 null）</summary>
     public static IReadOnlyList<PageContext>? GetCurrentSitePages() => Scope.CurrentSitePages;

@@ -604,17 +604,49 @@ public sealed class PageContext
         new Dictionary<string, object>();
 
     /// <summary>
-    /// 页面资源
+    /// 页面资源（B5.5：首次访问时枚举 bundle 目录并缓存——非 bundle 页零成本）
     /// </summary>
-    public IReadOnlyList<object> Resources { get; init; } = [];
+    public IReadOnlyList<object> Resources
+    {
+        get => _resources ??= _resourcesFactory?.Invoke() ?? [];
+        init => _resources = value;
+    }
+
+    private IReadOnlyList<object>? _resources;
+
+    /// <summary>惰性资源工厂（装配期注入）</summary>
+    internal Func<IReadOnlyList<object>>? ResourcesFactory
+    {
+        get => _resourcesFactory;
+        init => _resourcesFactory = value;
+    }
+
+    private Func<IReadOnlyList<object>>? _resourcesFactory;
 
     /// <summary>
     /// 目录 HTML（对齐 Hugo <c>.TableOfContents</c>：<c>&lt;nav id="TableOfContents"&gt;</c>
     /// + 层级嵌套的 <c>&lt;ul&gt;</c>；层级区间由 <c>markup.tableOfContents</c> 配置决定，
     /// 无标题时为空串）。注意是**字符串**不是列表——主题用 <c>replace</c>/<c>in</c>
-    /// 做字符串判定（Blowfish/Congo 实测）
+    /// 做字符串判定（Blowfish/Congo 实测）。
+    /// B5.5：首次访问时渲染并缓存——不使用 TOC 的站点不再为每页付渲染成本
+    /// （并发下可能重复计算，结果幂等，赋值原子）
     /// </summary>
-    public string TableOfContents { get; init; } = "";
+    public string TableOfContents
+    {
+        get => _tableOfContents ??= _tocFactory?.Invoke() ?? "";
+        init => _tableOfContents = value;
+    }
+
+    private string? _tableOfContents;
+
+    /// <summary>惰性 TOC 工厂（装配期注入；显式 init TableOfContents 时不会被调用）</summary>
+    internal Func<string>? TocFactory
+    {
+        get => _tocFactory;
+        init => _tocFactory = value;
+    }
+
+    private Func<string>? _tocFactory;
 
     /// <summary>
     /// 文档标题列表（模板 <c>.Fragments</c> 的数据源：Identifiers / Headings / ToHTML）
@@ -706,6 +738,10 @@ public sealed class PageContext
             ReadingTime = ReadingTime,
             Description = Description,
             Summary = Summary,
+            // B1.1（D04 修复）：分页克隆曾漏拷这两个字段——第 2 页起
+            // .IsTranslated 恒 false、语言切换链接消失、.Params.summary 回落为空
+            ExplicitSummary = ExplicitSummary,
+            Translations = Translations,
             PrevPage = PrevPage,
             NextPage = NextPage,
             Type = Type,
@@ -731,8 +767,11 @@ public sealed class PageContext
             Terms = Terms,
             MenuEntries = MenuEntries,
             Params = Params,
-            Resources = Resources,
-            TableOfContents = TableOfContents,
+            // B5.5：拷贝惰性工厂而非求值——分页克隆不强制渲染 TOC/枚举 bundle
+            ResourcesFactory = _resourcesFactory,
+            Resources = _resources ?? (IReadOnlyList<object>)[],
+            TocFactory = _tocFactory,
+            TableOfContents = _tableOfContents ?? "",
             Headings = Headings,
             Plain = Plain,
             RawContent = RawContent,
@@ -985,4 +1024,11 @@ public sealed record MenuItem
     /// 是否为当前活动项
     /// </summary>
     public bool IsActive { get; init; }
+
+    /// <summary>
+    /// 是否来自页面 front matter（对应 Hugo 的 <c>MenuEntry.Page</c> 非 nil）。
+    /// <c>has_menu_current</c>/<c>is_menu_current</c> 只对该值为 true 的菜单项
+    /// 返回 true：config 定义的菜单项在 Hugo 里没有页面对象，两个函数恒 false
+    /// </summary>
+    public bool HasPage { get; init; }
 }

@@ -270,31 +270,77 @@ public static partial class ConfigParser
             Module = ParseDictModule(dict),
             Security = ParseDictSecurity(dict),
             Caches = ParseDictCaches(dict),
+            // 构建缓存开关（Flint 扩展，2026-12-09）：[build] cache = false 关闭
+            // 持久内容缓存与输出写盘跳过；顶层 cache 键同义（兼容简写）
+            BuildCache = GetBuildBool(dict, "cache") ?? GetDictBool(dict, "cache") ?? true,
+            // static 图片处理开关（Flint 扩展，默认 false = 原样拷贝，对齐 Hugo）
+            OptimizeStaticImages = GetBuildBool(dict, "optimizeStaticImages")
+                ?? GetBuildBool(dict, "optimizestaticimages")
+                ?? GetDictBool(dict, "optimizeStaticImages")
+                ?? false,
             Author = ParseDictAuthor(dict)
         };
     }
 
     // 字典辅助方法
+    /// <summary>
+    /// 归一化配置键查询（B1.8）：先按原始键命中，未命中时按"去下划线、忽略大小写"
+    /// 匹配——<c>BaseURL</c>、<c>base_url</c>、<c>baseurl</c> 三种写法等价。
+    /// 原实现逐键点名双拼写（camel 与全小写），BaseURL 这类写法静默回落默认值
+    /// </summary>
+    private static bool TryGetDictValue(Dictionary<string, object> dict, string key, out object? value)
+    {
+        if (dict.TryGetValue(key, out value))
+        {
+            return true;
+        }
+
+        var normalized = NormalizeConfigKey(key);
+        foreach (var (k, v) in dict)
+        {
+            if (NormalizeConfigKey(k).Equals(normalized, StringComparison.Ordinal))
+            {
+                value = v;
+                return true;
+            }
+        }
+
+        value = null;
+        return false;
+    }
+
+    private static string NormalizeConfigKey(string key) =>
+        key.Replace("_", "").ToLowerInvariant();
+
     private static string? GetDictString(Dictionary<string, object> dict, string key)
     {
-        return dict.TryGetValue(key, out var value) && value is string s ? s : null;
+        return TryGetDictValue(dict, key, out var value) && value is string s ? s : null;
     }
 
     private static bool? GetDictBool(Dictionary<string, object> dict, string key)
     {
-        if (!dict.TryGetValue(key, out var value))
+        if (!TryGetDictValue(dict, key, out var value))
             return null;
         return value switch
         {
             bool b => b,
-            string s => bool.TryParse(s, out var result) ? result : null,
+            // B1.9/D14：布尔词表兼容 YAML 1.1 写法（yes/no/on/off）——
+            // 原实现只认 true/false，buildDrafts: yes 静默为 false
+            string s => bool.TryParse(s, out var result)
+                ? result
+                : s.Trim().ToLowerInvariant() switch
+                {
+                    "yes" or "on" => true,
+                    "no" or "off" => false,
+                    _ => null
+                },
             _ => null
         };
     }
 
     private static int? GetDictInt(Dictionary<string, object> dict, string key)
     {
-        if (!dict.TryGetValue(key, out var value))
+        if (!TryGetDictValue(dict, key, out var value))
             return null;
         return value switch
         {
@@ -312,9 +358,13 @@ public static partial class ConfigParser
     private static string? GetBuildString(Dictionary<string, object> dict, string key) =>
         GetDictObject(dict, "build") is { } build ? GetDictString(build, key) : null;
 
+    /// <summary>读取 [build] 表内的布尔键</summary>
+    private static bool? GetBuildBool(Dictionary<string, object> dict, string key) =>
+        GetDictObject(dict, "build") is { } build ? GetDictBool(build, key) : null;
+
     private static Dictionary<string, object>? GetDictObject(Dictionary<string, object> dict, string key)
     {
-        if (!dict.TryGetValue(key, out var value))
+        if (!TryGetDictValue(dict, key, out var value))
             return null;
         return value switch
         {
@@ -636,7 +686,10 @@ public static partial class ConfigParser
         {
             AllowedDomains = ParseDictStringArray(obj, "allowedDomains") ?? [],
             AllowedCommands = ParseDictStringArray(obj, "allowedCommands") ?? [],
-            HttpTimeout = GetDictInt(obj, "httpTimeout") ?? 30
+            HttpTimeout = GetDictInt(obj, "httpTimeout") ?? 30,
+            AutoEscapeTemplates = GetDictBool(obj, "autoEscapeTemplates")
+                ?? GetDictBool(obj, "autoescapetemplates")
+                ?? false
         };
     }
 
@@ -873,7 +926,9 @@ public static partial class ConfigParser
             {
                 ["httpTimeout"] = security.HttpTimeout,
                 ["allowedDomains"] = security.AllowedDomains.ToList(),
-                ["allowedCommands"] = security.AllowedCommands.ToList()
+                ["allowedCommands"] = security.AllowedCommands.ToList(),
+                // B0.4：严格转义开关（解析侧读取；写回缺此项会让 config 往返丢失）
+                ["autoEscapeTemplates"] = security.AutoEscapeTemplates
             };
         }
 

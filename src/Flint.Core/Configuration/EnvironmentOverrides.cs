@@ -249,7 +249,31 @@ public static class EnvironmentOverrides
     /// </summary>
     private static string? GetEnvValue(Dictionary<string, string> envVars, string key)
     {
-        return envVars.TryGetValue(key, out var value) && !string.IsNullOrEmpty(value) ? value : null;
+        var value = Lookup(envVars, key);
+        return string.IsNullOrEmpty(value) ? null : value;
+    }
+
+    /// <summary>
+    /// 查环境变量：先按原键，再按"去掉下划线后相同"的键（B1.13 / D20）。
+    /// 探测表与文档使用 <c>Flint_BASE_URL</c> 这类带下划线拼写，读取端按
+    /// <c>BASEURL</c> 查询——原实现探测到却不生效。两种写法现在等价
+    /// </summary>
+    private static string? Lookup(Dictionary<string, string> envVars, string key)
+    {
+        if (envVars.TryGetValue(key, out var value))
+        {
+            return value;
+        }
+
+        var flatKey = key.Replace("_", "");
+        foreach (var (k, v) in envVars)
+        {
+            if (string.Equals(k.Replace("_", ""), flatKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return v;
+            }
+        }
+        return null;
     }
 
     /// <summary>
@@ -257,7 +281,8 @@ public static class EnvironmentOverrides
     /// </summary>
     private static bool? GetEnvBool(Dictionary<string, string> envVars, string key)
     {
-        if (!envVars.TryGetValue(key, out var value) || string.IsNullOrEmpty(value))
+        var value = Lookup(envVars, key);
+        if (string.IsNullOrEmpty(value))
             return null;
 
         return value.Equals("true", StringComparison.OrdinalIgnoreCase) ||
@@ -270,7 +295,8 @@ public static class EnvironmentOverrides
     /// </summary>
     private static int? GetEnvInt(Dictionary<string, string> envVars, string key)
     {
-        if (!envVars.TryGetValue(key, out var value) || string.IsNullOrEmpty(value))
+        var value = Lookup(envVars, key);
+        if (string.IsNullOrEmpty(value))
             return null;
 
         return int.TryParse(value, out var result) ? result : null;
@@ -281,7 +307,8 @@ public static class EnvironmentOverrides
     /// </summary>
     private static string[]? GetEnvList(Dictionary<string, string> envVars, string key)
     {
-        if (!envVars.TryGetValue(key, out var value) || string.IsNullOrEmpty(value))
+        var value = Lookup(envVars, key);
+        if (string.IsNullOrEmpty(value))
             return null;
 
         return value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

@@ -199,12 +199,104 @@ public sealed partial class SiteBuilder
     /// 主题 data/ 先加载（低优先），站点后加载覆盖同名键；
     /// 目录不存在时返回空字典
     /// </summary>
+    // ---- B6.1/B6.3：data 与 i18n 的构建级快照 ----
+    /// <summary>data 目录快照（指纹 = 全部文件 path/mtime/size 的 FNV-64 聚合）</summary>
+    private (string Fingerprint, IReadOnlyDictionary<string, object> Data)? _siteDataCache;
+
+    /// <summary>i18n 表快照（按语言码；serve 长驻下内容保存事件复用）</summary>
+    private readonly Dictionary<string, (string Fingerprint, IReadOnlyDictionary<string, string> Table)>
+        _translationsCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 目录集合指纹（B6.1/B6.3）：roots 下全部文件的 (相对路径, mtime, size) 排序后
+    /// FNV-64。目录不存在按空集参与——空目录的指纹稳定，不触发无谓重载
+    /// </summary>
+    private static string ComputeDirectoryFingerprint(List<string> roots)
+    {
+        var parts = new List<string>();
+        foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!Directory.Exists(root))
+            {
+                continue;
+            }
+            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            {
+                var info = new FileInfo(file);
+                parts.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                    $"{Path.GetRelativePath(root, file)}|{info.LastWriteTimeUtc.Ticks}|{info.Length}"));
+            }
+        }
+        parts.Sort(StringComparer.Ordinal);
+
+        const ulong prime = 1099511628211UL;
+        var hash = 14695981039346656037UL;
+        foreach (var part in parts)
+        {
+            foreach (var c in part)
+            {
+                hash = (hash ^ c) * prime;
+            }
+        }
+        return hash.ToString("x16", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>data 目录集合（主题 data + 站点 data）</summary>
+    private static List<string> SiteDataRoots(
+        string sourcePath, IReadOnlyList<string> themeNames, SiteConfig config)
+    {
+        var roots = new List<string>();
+        foreach (var themeName in themeNames.Reverse())
+        {
+            roots.Add(Path.Combine(sourcePath, "themes", themeName, "data"));
+        }
+        roots.Add(Path.Combine(sourcePath,
+            string.IsNullOrEmpty(config.DataDir) ? "data" : config.DataDir));
+        return roots;
+    }
+
+    /// <summary>
+    /// i18n 表加载（B6.3 快照）：站点与主题 i18n 目录的文件指纹未变时复用上轮结果。
+    /// CLI 单次构建无收益，serve 长驻下内容保存事件不再重解析翻译表
+    /// </summary>
+    private IReadOnlyDictionary<string, string> LoadCachedTranslations(
+        string sourcePath, IReadOnlyList<string>? themeNames, string? language)
+    {
+        var key = language ?? "";
+        var roots = new List<string>();
+        if (themeNames is not null)
+        {
+            foreach (var themeName in themeNames.Reverse())
+            {
+                roots.Add(Path.Combine(sourcePath, "themes", themeName, "i18n"));
+            }
+        }
+        roots.Add(Path.Combine(sourcePath, "i18n"));
+        var fingerprint = key + "|" + ComputeDirectoryFingerprint(roots);
+
+        if (_translationsCache.TryGetValue(key, out var cached) && cached.Fingerprint == fingerprint)
+        {
+            return cached.Table;
+        }
+
+        var table = Translations.Load(sourcePath, themeNames, language);
+        _translationsCache[key] = (fingerprint, table);
+        return table;
+    }
+
     private async Task<IReadOnlyDictionary<string, object>> LoadSiteDataAsync(
         BuildOptions options,
         IReadOnlyList<string> themeNames,
         SiteConfig config,
         CancellationToken cancellationToken)
     {
+        var roots = SiteDataRoots(options.SourcePath, themeNames, config);
+        var fingerprint = ComputeDirectoryFingerprint(roots);
+        if (_siteDataCache is { } cached && cached.Fingerprint == fingerprint)
+        {
+            return cached.Data;
+        }
+
         var merged = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var themeName in themeNames.Reverse())
@@ -230,6 +322,8 @@ public sealed partial class SiteBuilder
             }
         }
 
+        // B6.1：本轮回读的结果记入快照（下一轮指纹一致时零重读）
+        _siteDataCache = (fingerprint, merged);
         return merged;
     }
 
@@ -470,28 +564,22 @@ public sealed partial class SiteBuilder
         // 分批并行会让读取先于写入 → "$pages.Prev for a null object"
         foreach (var homePage in renderTargets.Where(p => p.Kind == "home"))
         {
-            await RenderBatchAsync([homePage], cancellationToken).ConfigureAwait(false);
+            await RenderOneAsync(homePage, cancellationToken).ConfigureAwait(false);
         }
 
-        // 每批处理多个页面，共享模板查找开销
-        const int batchSize = 20;
-        var batches = renderTargets.Where(p => p.Kind != "home").Chunk(batchSize).ToArray();
-
+        // B4.1（2026-12-09）：逐页并行（原 Chunk(20) 批内串行——长尾页拖住
+        // 整批，实际并行度只有批级）。确定性序号已预分配，完成顺序不影响产物
         await Parallel.ForEachAsync(
-            batches,
+            renderTargets.Where(p => p.Kind != "home"),
             new ParallelOptions
             {
                 MaxDegreeOfParallelism = options.Parallelism,
                 CancellationToken = cancellationToken
             },
-            async (batch, ct) =>
-            {
-                await RenderBatchAsync(batch, ct).ConfigureAwait(false);
-            });
+            async (page, ct) => await RenderOneAsync(page, ct).ConfigureAwait(false));
 
-        async ValueTask RenderBatchAsync(PageContext[] batch, CancellationToken ct)
+        async ValueTask RenderOneAsync(PageContext page, CancellationToken ct)
         {
-                foreach (var page in batch)
                 {
                     // 确定性序号（E7）：键 = renderTargets 序 × 槽位数 + 格式序
                     renderTargetIndexes.TryGetValue(page, out var targetIndex);
@@ -631,18 +719,16 @@ public sealed partial class SiteBuilder
         if (extraTargets.Count > 0)
         {
             // 补页并行渲染（T3.2，原串行 Chunk 逐批 await）：补页间无次序依赖
-            //（分页确证已完成，页面级 Store 独立），序号已预分配故确定性不受影响
+            //（分页确证已完成，页面级 Store 独立），序号已预分配故确定性不受影响。
+            // B4.1：与主段同口径逐页并行，不再按批串行
             await Parallel.ForEachAsync(
-                extraTargets.Chunk(batchSize),
+                extraTargets,
                 new ParallelOptions
                 {
                     MaxDegreeOfParallelism = options.Parallelism,
                     CancellationToken = cancellationToken
                 },
-                async (batch, ct) =>
-                {
-                    await RenderBatchAsync(batch, ct).ConfigureAwait(false);
-                });
+                async (page, ct) => await RenderOneAsync(page, ct).ConfigureAwait(false));
         }
 
         // 按确定性序号输出（E7）：并发完成顺序不影响列表顺序与去重胜者

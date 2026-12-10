@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using Flint.Core.Security;
 
 namespace Flint.Cli;
 
@@ -115,6 +116,16 @@ internal static partial class DeployHandler
     {
         Console.WriteLine($"部署到 AWS S3: {bucket}");
 
+        // bucket 名来自 CLI 输入（s3:// 捕获组）：只允许 S3 桶名字符集。
+        // 这是参数注入的第一道闸——桶名无法夹带空白/引号/选项
+        if (!IsValidS3Bucket(bucket))
+        {
+            Console.ForegroundColor = ConsoleColor.Red;
+            Console.WriteLine($"错误: 非法 S3 桶名: {bucket}（只允许字母、数字、点、连字符，长度 3-63）");
+            Console.ResetColor();
+            return 1;
+        }
+
         // 检查 AWS CLI 是否可用
         if (!await IsCommandAvailableAsync("aws"))
         {
@@ -129,12 +140,12 @@ internal static partial class DeployHandler
         // 避免"我只想上传"却意外清空 bucket 的误操作；dryRun 时同样可见
         Console.WriteLine($"镜像: {sourcePath} → s3://{bucket}（--delete：远端多余对象会被删除）");
 
-        var args = $"s3 sync \"{sourcePath}\" \"s3://{bucket}\" --delete";
+        var args = new List<string> { "s3", "sync", sourcePath, $"s3://{bucket}", "--delete" };
         if (dryRun)
-            args += " --dryrun";
+            args.Add("--dryrun");
 
         if (verbose)
-            Console.WriteLine($"执行: aws {args}");
+            Console.WriteLine($"执行: aws {string.Join(' ', args)}");
 
         var result = await RunCommandAsync("aws", args, verbose);
 
@@ -190,6 +201,18 @@ internal static partial class DeployHandler
                 return 1;
             }
 
+            // remote URL 来自仓库 .git/config（不可信输入）：校验不通过直接中止。
+            // 参数一律走 ArgumentList 单参传递，URL 不会被按引号/空白分词——
+            // 校验是第二道闸（防 --upload-pack= 等被 git 解释为选项）
+            if (!IsValidRemoteUrl(remoteUrl))
+            {
+                Console.ForegroundColor = ConsoleColor.Red;
+                Console.WriteLine($"错误: 远程仓库 URL 非法: {SanitizeRemoteUrl(remoteUrl)}");
+                Console.WriteLine("只支持 https/http/ssh/git/file 协议、scp 形式或本地路径，且不得包含空白字符");
+                Console.ResetColor();
+                return 1;
+            }
+
             if (verbose)
                 Console.WriteLine($"远程仓库: {SanitizeRemoteUrl(remoteUrl)}");
 
@@ -198,7 +221,8 @@ internal static partial class DeployHandler
             // 一次抖动就会用一个新孤儿分支覆盖远端已有历史（历史 P1）。
             // 用 ls-remote 精确区分：退出码 0 = 分支存在（克隆失败即真故障，中止）；
             // 退出码 2 = 无匹配 ref（分支不存在，可安全初始化）；其余 = 探测本身失败，中止。
-            var cloneResult = await RunCommandAsync("git", $"clone --branch gh-pages --single-branch \"{remoteUrl}\" \"{tempDir}\"", verbose);
+            var cloneResult = await RunCommandAsync("git",
+                ["clone", "--branch", "gh-pages", "--single-branch", remoteUrl, tempDir], verbose);
             // 显式 --force 时为旧语义兜底：不探测远端状态，直接孤儿分支 + 强制推送。
             // 需要覆盖远端历史的流水线必须显式声明，默认路径保持"克隆失败即中止"
             var forcePush = false;
@@ -213,7 +237,7 @@ internal static partial class DeployHandler
                 else
                 {
                     var lsRemote = await RunCommandAsync(
-                        "git", $"ls-remote --exit-code --heads \"{remoteUrl}\" gh-pages", verbose);
+                        "git", ["ls-remote", "--exit-code", "--heads", remoteUrl, "gh-pages"], verbose);
 
                     if (lsRemote == 0)
                     {
@@ -235,9 +259,9 @@ internal static partial class DeployHandler
 
                 if (verbose)
                     Console.WriteLine("初始化新的 gh-pages 分支...");
-                await RunCommandAsync("git", $"init \"{tempDir}\"", verbose);
-                await RunCommandAsync("git", $"-C \"{tempDir}\" checkout --orphan gh-pages", verbose);
-                await RunCommandAsync("git", $"-C \"{tempDir}\" remote add origin \"{remoteUrl}\"", verbose);
+                await RunCommandAsync("git", ["init", tempDir], verbose);
+                await RunCommandAsync("git", ["-C", tempDir, "checkout", "--orphan", "gh-pages"], verbose);
+                await RunCommandAsync("git", ["-C", tempDir, "remote", "add", "origin", remoteUrl], verbose);
                 forcePush = force;
             }
 
@@ -258,7 +282,7 @@ internal static partial class DeployHandler
             await File.WriteAllTextAsync(Path.Combine(tempDir, ".nojekyll"), "");
 
             // 提交并推送（逐步检查返回值，失败时让根因可见而非只暴露最后的 push 错误）
-            var addResult = await RunCommandAsync("git", $"-C \"{tempDir}\" add -A", verbose);
+            var addResult = await RunCommandAsync("git", ["-C", tempDir, "add", "-A"], verbose);
             if (addResult != 0)
             {
                 Console.ForegroundColor = ConsoleColor.Red;
@@ -267,7 +291,8 @@ internal static partial class DeployHandler
                 return addResult;
             }
 
-            var commitResult = await RunCommandAsync("git", $"-C \"{tempDir}\" commit -m \"Deploy from Flint\"", verbose);
+            var commitResult = await RunCommandAsync(
+                "git", ["-C", tempDir, "commit", "-m", "Deploy from Flint"], verbose);
             if (commitResult != 0)
             {
                 Console.ForegroundColor = ConsoleColor.Red;
@@ -278,9 +303,11 @@ internal static partial class DeployHandler
 
             // 普通推送即可：克隆成功后在克隆 HEAD 之上提交（快进）；分支不存在时新建孤儿
             // 分支（也是快进）。只有显式 --force 的覆盖路径才需要强制推送
-            var pushArgs = forcePush
-                ? $"-C \"{tempDir}\" push origin gh-pages --force"
-                : $"-C \"{tempDir}\" push origin gh-pages";
+            var pushArgs = new List<string> { "-C", tempDir, "push", "origin", "gh-pages" };
+            if (forcePush)
+            {
+                pushArgs.Add("--force");
+            }
             var pushResult = await RunCommandAsync("git", pushArgs, verbose);
 
             if (pushResult == 0)
@@ -315,21 +342,21 @@ internal static partial class DeployHandler
             return 1;
         }
 
-        var args = $"deploy --dir=\"{sourcePath}\"";
+        var args = new List<string> { "deploy", $"--dir={sourcePath}" };
         if (!dryRun)
         {
-            args += " --prod";
+            args.Add("--prod");
         }
         else
         {
             // dry-run 只打印将执行的命令：真实调用会把站点上传到 preview 环境，
             // 与 Program.cs 选项描述"模拟部署，不实际上传"相悖
-            Console.WriteLine($"[dry-run] 将执行: netlify {args}");
+            Console.WriteLine($"[dry-run] 将执行: netlify {string.Join(' ', args)}");
             return 0;
         }
 
         if (verbose)
-            Console.WriteLine($"执行: netlify {args}");
+            Console.WriteLine($"执行: netlify {string.Join(' ', args)}");
 
         var result = await RunCommandAsync("netlify", args, verbose);
 
@@ -357,21 +384,22 @@ internal static partial class DeployHandler
             return 1;
         }
 
-        // 加引号与 S3/Netlify 分支对齐：路径含空格时 Arguments 按空格拆碎
-        var args = $"\"{sourcePath}\"";
+        // 路径作为单个参数传递（ArgumentList 不经过 shell 分词）：路径含空格/引号
+        // 时不再需要手工加引号，也不可能被拆成多个选项
+        var args = new List<string> { sourcePath };
         if (!dryRun)
         {
-            args += " --prod";
+            args.Add("--prod");
         }
         else
         {
             // dry-run 只打印将执行的命令（同 netlify 分支）
-            Console.WriteLine($"[dry-run] 将执行: vercel {args}");
+            Console.WriteLine($"[dry-run] 将执行: vercel {string.Join(' ', args)}");
             return 0;
         }
 
         if (verbose)
-            Console.WriteLine($"执行: vercel {args}");
+            Console.WriteLine($"执行: vercel {string.Join(' ', args)}");
 
         var result = await RunCommandAsync("vercel", args, verbose);
 
@@ -392,12 +420,12 @@ internal static partial class DeployHandler
             var psi = new ProcessStartInfo
             {
                 FileName = command,
-                Arguments = "--version",
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
+            psi.ArgumentList.Add("--version");
 
             using var process = Process.Start(psi);
             if (process == null)
@@ -411,17 +439,25 @@ internal static partial class DeployHandler
         }
     }
 
-    private static async Task<int> RunCommandAsync(string command, string args, bool verbose)
+    /// <summary>
+    /// 执行子进程。参数一律经 <see cref="ProcessStartInfo.ArgumentList"/> 单参传递：
+    /// 不经过 Windows 命令行按引号/空白分词，`--upload-pack=...`、含引号路径、
+    /// 含空格目录名都不可能被拆成额外参数或选项（D01 参数注入的根治点）
+    /// </summary>
+    private static async Task<int> RunCommandAsync(string command, IReadOnlyList<string> args, bool verbose)
     {
         var psi = new ProcessStartInfo
         {
             FileName = command,
-            Arguments = args,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true
         };
+        foreach (var arg in args)
+        {
+            psi.ArgumentList.Add(arg);
+        }
 
         using var process = Process.Start(psi);
         if (process == null)
@@ -458,12 +494,14 @@ internal static partial class DeployHandler
         var psi = new ProcessStartInfo
         {
             FileName = "git",
-            Arguments = "remote get-url origin",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true
         };
+        psi.ArgumentList.Add("remote");
+        psi.ArgumentList.Add("get-url");
+        psi.ArgumentList.Add("origin");
 
         using var process = Process.Start(psi);
         if (process == null)
@@ -474,6 +512,17 @@ internal static partial class DeployHandler
 
         return process.ExitCode == 0 ? output.Trim() : null;
     }
+
+    /// <summary>
+    /// 远程仓库 URL 校验（D01 第二道闸，实现见 <see cref="CommandInputValidator"/>）：
+    /// 拒绝 '-' 前缀、空白/控制字符与非白名单协议
+    /// </summary>
+    internal static bool IsValidRemoteUrl(string url) => CommandInputValidator.IsValidRemoteUrl(url);
+
+    /// <summary>
+    /// S3 桶名校验（D01 第二道闸，实现见 <see cref="CommandInputValidator"/>）
+    /// </summary>
+    internal static bool IsValidS3Bucket(string bucket) => CommandInputValidator.IsValidS3Bucket(bucket);
 
     /// <summary>
     /// 脱敏远程仓库 URL 中嵌入的凭据（如 https://user:PAT@github.com/...）

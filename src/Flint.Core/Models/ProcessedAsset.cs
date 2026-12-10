@@ -44,6 +44,12 @@ public sealed record ProcessedAsset
     public required string SourcePath { get; init; }
 
     /// <summary>
+    /// 产物已在磁盘上且未变化（资产索引命中，B2.2）：Content 为空，
+    /// 写盘阶段跳过该条目，不做任何 IO
+    /// </summary>
+    public bool AlreadyOnDisk { get; init; }
+
+    /// <summary>
     /// 处理耗时
     /// </summary>
     public TimeSpan ProcessingTime { get; init; }

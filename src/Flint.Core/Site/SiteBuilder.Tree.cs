@@ -72,6 +72,9 @@ public sealed partial class SiteBuilder
         // 缓存文件可能被用户提交进仓库（历史重写教训：绝对路径泄露家目录）
         var sourceRoot = Path.GetFullPath(sourcePath) + Path.DirectorySeparatorChar;
         var blobEntries = new ConcurrentBag<(string RelPath, long MtimeTicks, ReadOnlyMemory<byte> Content)>();
+        // 本轮存活条目路径（B5.7/D40）：追加式写入需要知道条目集是否缩小，
+        // 缩小（删除文件）时全量重写以清理陈旧条目
+        var livePaths = new ConcurrentBag<string>();
 
         var results = new ConcurrentBag<ParsedContent>();
 
@@ -85,7 +88,9 @@ public sealed partial class SiteBuilder
                 var mtimeTicks = entry.MtimeUtc.UtcTicks;
                 if (store.TryGet(relPath, mtimeTicks, (int)entry.Size, out var cached))
                 {
-                    blobEntries.Add((relPath, mtimeTicks, cached));
+                    // B5.7/D40：命中条目已在 blob 里，不进入待写集合——
+                    // 追加式写入只写未命中条目，避免重复记录；仅记存活路径
+                    livePaths.Add(relPath);
                     return ValueTask.FromResult(cached);
                 }
                 anyMiss = true;
@@ -102,6 +107,7 @@ public sealed partial class SiteBuilder
                 if (relPath is not null)
                 {
                     blobEntries.Add((relPath, mtimeTicks, bytes));
+                    livePaths.Add(relPath);
                 }
                 return bytes;
             }
@@ -128,7 +134,7 @@ public sealed partial class SiteBuilder
                     };
                     await ParseOneAsync(file, results, ct);
                 });
-            SaveCacheIfDirty(blobPath, store, entries.Length, anyMiss, blobEntries, warnings);
+            SaveCacheIfDirty(blobPath, store, entries.Length, anyMiss, blobEntries, livePaths, warnings);
             return [.. results];
         }
 
@@ -167,7 +173,7 @@ public sealed partial class SiteBuilder
         await producer;
         await Task.WhenAll(consumers);
 
-        SaveCacheIfDirty(blobPath, store, entries.Length, anyMiss, blobEntries, warnings);
+        SaveCacheIfDirty(blobPath, store, entries.Length, anyMiss, blobEntries, livePaths, warnings);
         return [.. results];
 
         // 单文件解析+缓存（与原 ParseContentsAsync 消费者体同逻辑）：
@@ -332,6 +338,7 @@ public sealed partial class SiteBuilder
         int entryCount,
         bool anyMiss,
         ConcurrentBag<(string RelPath, long MtimeTicks, ReadOnlyMemory<byte> Content)> blobEntries,
+        ConcurrentBag<string> livePaths,
         ConcurrentBag<BuildWarning> warnings)
     {
         if (blobPath is null || store is null)
@@ -345,7 +352,36 @@ public sealed partial class SiteBuilder
 
         try
         {
-            store.Save(blobPath, blobEntries);
+            // B5.7/D40：条目集缩小（删除文件）时必须全量重写，否则陈旧条目
+            // 留在追加式 blob 里；未命中条目的内容优先用本轮读到的字节
+            if (store.Count > entryCount)
+            {
+                var fresh = new Dictionary<string, (long MtimeTicks, ReadOnlyMemory<byte> Content)>(StringComparer.Ordinal);
+                foreach (var (relPath, mtimeTicks, content) in blobEntries)
+                {
+                    fresh[relPath] = (mtimeTicks, content);
+                }
+
+                var merged = new List<(string RelPath, long MtimeTicks, ReadOnlyMemory<byte> Content)>(entryCount);
+                foreach (var relPath in livePaths.Distinct(StringComparer.Ordinal))
+                {
+                    if (fresh.TryGetValue(relPath, out var item))
+                    {
+                        merged.Add((relPath, item.MtimeTicks, item.Content));
+                    }
+                    else if (store.TryGetEntry(relPath, out var archived))
+                    {
+                        merged.Add((relPath, archived.MtimeTicks, archived.Content));
+                    }
+                }
+
+                store.Save(blobPath, merged);
+                return;
+            }
+
+            // 追加式：单文件保存从重写 MB 级全量降到写变化量；文件超过
+            // 活跃内容两倍时内部自动压缩
+            store.AppendOrCompact(blobPath, blobEntries);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -987,6 +1023,14 @@ public sealed partial class SiteBuilder
     {
         var mergedParams = new Dictionary<string, object>(StringComparer.Ordinal);
         var dataChain = new List<FrontMatter>();
+
+        // 无 cascade 的站点（绝大多数）：每页的 Split 与祖先链拼接全是白工
+        //（B5.4 早退——万页站点省 1 万次 Split 与约 3 万次字符串拼接）
+        if (cascades.Count == 0)
+        {
+            return (mergedParams, dataChain);
+        }
+
         var segments = key.Split('/', StringSplitOptions.RemoveEmptyEntries);
         var current = "";
         foreach (var segment in segments) // 逐级祖先："" → /a → /a/b（不含 key 自身）
@@ -1162,7 +1206,7 @@ public sealed partial class SiteBuilder
             // node.Key 是**根相对**路径（/posts），不含 baseURL 子路径——直接用带
             // 前缀的 relPermalink 会把子路径名（主题名）当成段名：.Section/.Type
             // 全错，`where … "Type" "posts"` 过滤落空（loveit 首页空的根因）
-            Section = SectionOfKind(node.Key),
+            Section = SectionOfKind(node.Key, config.Languages),
             Params = cascadedParams
         };
     }
@@ -1212,8 +1256,26 @@ public sealed partial class SiteBuilder
     /// 会与一级节点并列，导致 home 排在 `/docs`、`/posts` 之前被装配，派生日期聚合
     /// 读到尚未派生的子 section（techdoc 的 home 日期恒为零，实测）
     /// </summary>
-    private static int DepthOfKey(string key) =>
-        key.Split('/', StringSplitOptions.RemoveEmptyEntries).Length;
+    private static int DepthOfKey(string key)
+    {
+        // 与 Split('/', RemoveEmptyEntries).Length 等价且零分配（B5.3）：
+        // 数"非空段"而非斜杠数——home 的 "/" 深度必须是 0
+        var depth = 0;
+        var inSegment = false;
+        foreach (var c in key)
+        {
+            if (c == '/')
+            {
+                inSegment = false;
+            }
+            else if (!inSegment)
+            {
+                inSegment = true;
+                depth++;
+            }
+        }
+        return depth;
+    }
 
     private static bool IsNonProducingSynthesized(string key, PageContext page) =>
         string.IsNullOrEmpty(page.SourcePath) && key.Contains('/', StringComparison.Ordinal);
@@ -1225,10 +1287,19 @@ public sealed partial class SiteBuilder
     private static bool IsTopLevelKey(string key) =>
         !key.TrimStart('/').Contains('/', StringComparison.Ordinal);
 
-    /// <summary>页面相对 URL → Hugo <c>.Section</c>（路径首段；home 为 "/" 时为空串）</summary>
-    private static string SectionOfKind(string relPermalink)
+    /// <summary>
+    /// 页面相对 URL → Hugo <c>.Section</c>（路径首段；home 为 "/" 时为空串）。
+    /// 多语言（D11/B1.7）：首段是语言码时跳过它——中文版 /zh-cn/posts/ 的
+    /// .Section 应是 posts，此前得到 "zh-cn"
+    /// </summary>
+    private static string SectionOfKind(
+        string relPermalink, IReadOnlyDictionary<string, LanguageConfig> languages)
     {
         var segments = relPermalink.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length > 1 && languages.ContainsKey(segments[0]))
+        {
+            return segments[1];
+        }
         return segments.Length > 0 ? segments[0] : "";
     }
 
@@ -1294,7 +1365,7 @@ public sealed partial class SiteBuilder
         // baseURL 子路径前缀——段名/Type 从根相对形式推导，否则子路径名（主题名）
         // 会被当成段名：.Section/.Type 全错，主题的 `where … "Type" "posts"` 过滤
         // 落空（loveit 首页只渲染 _index 正文、无文章列表的根因）
-        var sectionName = SectionOfKind(permalink);
+        var sectionName = SectionOfKind(permalink, config.Languages);
 
         return new PageContext
         {
@@ -1342,10 +1413,13 @@ public sealed partial class SiteBuilder
             Layout = layout,
             Outputs = content.Metadata.Outputs,
             SourcePath = content.SourcePath,
-            Resources = LoadBundleResources(content.SourcePath),
+            // B5.5 惰性：bundle 目录枚举推迟到首次访问 .Resources
+            ResourcesFactory = content.SourcePath is null
+                ? null
+                : () => LoadBundleResources(content.SourcePath),
             Draft = draft,
             Weight = weight,
-            Section = SectionOfKind(relPermalink),
+            Section = SectionOfKind(relPermalink, config.Languages),
             MenuEntries = content.Metadata.Menus is { Count: > 0 } menus
                 ? menus.ToDictionary(
                     kvp => kvp.Key,
@@ -1364,7 +1438,8 @@ public sealed partial class SiteBuilder
             RawContent = content.RawMarkdown,
             // 目录 HTML（Hugo .TableOfContents 语义）+ 标题列表（.Fragments 数据源）：
             // 层级区间取 markup.tableOfContents 配置（默认 2..3），主题按字符串消费
-            TableOfContents = Content.TocRenderer.Render(
+            // B5.5 惰性：TOC 渲染推迟到首次访问 .TableOfContents（不用的站点零成本）
+            TocFactory = () => Content.TocRenderer.Render(
                 content.Headings,
                 config.Markup.TableOfContents.StartLevel,
                 config.Markup.TableOfContents.EndLevel,

@@ -50,7 +50,7 @@ public class DataFileLoaderTests : IDisposable
 
         // Assert
         Assert.True(result.ContainsKey("test"));
-        var data = result["test"] as Dictionary<object, object>;
+        var data = result["test"] as Dictionary<string, object>;
         Assert.NotNull(data);
         Assert.Equal("测试数据", data["name"]);
     }

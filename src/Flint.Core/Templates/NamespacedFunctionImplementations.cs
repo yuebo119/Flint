@@ -638,9 +638,11 @@ public sealed partial class BuiltinTemplateFunctions
     private static string BuildHighlight(string code, string lang, bool noClasses)
     {
         var escaped = System.Net.WebUtility.HtmlEncode(code);
+        // lang 来自模板/内容 front matter：属性位必须编码（B0.4 拼接点）
+        var safeLang = HtmlAttributeEncoder.Encode(lang);
         var langAttr = string.IsNullOrEmpty(lang)
             ? ""
-            : $" class=\"language-{lang}\" data-lang=\"{lang}\"";
+            : $" class=\"language-{safeLang}\" data-lang=\"{safeLang}\"";
         var preClass = noClasses ? "" : " class=\"chroma\"";
         return $"<div class=\"highlight\"><pre tabindex=\"0\"{preClass}><code{langAttr}>{escaped}</code></pre></div>";
     }
@@ -659,9 +661,10 @@ public sealed partial class BuiltinTemplateFunctions
         };
         var lang = codeBlock is ScriptObject s2 ? s2["type"]?.ToString() ?? "" : "";
         var escaped = System.Net.WebUtility.HtmlEncode(code);
+        var safeLang = HtmlAttributeEncoder.Encode(lang);
         var langAttr = string.IsNullOrEmpty(lang)
             ? ""
-            : $" class=\"language-{lang}\" data-lang=\"{lang}\"";
+            : $" class=\"language-{safeLang}\" data-lang=\"{safeLang}\"";
         var preClass = noClasses ? "" : " class=\"chroma\"";
         var inner = $"<pre tabindex=\"0\"{preClass}><code{langAttr}>{escaped}</code></pre>";
         var wrapped = $"<div class=\"highlight\">{inner}</div>";

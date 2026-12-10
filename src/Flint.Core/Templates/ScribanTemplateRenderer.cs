@@ -26,6 +26,13 @@ public sealed partial class ScribanTemplateRenderer : ITemplateRenderer, IShortc
     // 主题布局回退目录（Hugo overlayfs 语义：站点 layouts 优先，主题按序回退）
     private readonly string[] _themeTemplatePaths;
     private readonly ConcurrentDictionary<string, CachedTemplate> _templateCache = new();
+
+    /// <summary>
+    /// 页面模板路径解析缓存（B4.2 TemplatePlanIndex）：query 五元组 → 物理路径
+    /// （含 null 负缓存）。每页的候选链从 Router 的 2~3 次降为 1 次；构建入口
+    /// InvalidateMtimeCache 清空（模板增删/变化后重新探测）
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<PageTemplateQuery, string?> _pagePathCache = new();
     private readonly ConcurrentDictionary<string, IReadOnlyList<string>> _dependencyCache = new();
     private readonly BuiltinTemplateFunctions _builtinFunctions;
     private readonly ITemplateLoader _templateLoader;
@@ -289,7 +296,7 @@ public sealed partial class ScribanTemplateRenderer : ITemplateRenderer, IShortc
         FlintTemplateContext context,
         CancellationToken cancellationToken = default)
     {
-        var path = ResolvePageTemplatePath(query);
+        var path = ResolvePageTemplatePathCached(query);
         if (path is null)
         {
             // 内置兜底（对齐 Hugo embedded templates）：kind → 内置模板名。
@@ -385,15 +392,36 @@ public sealed partial class ScribanTemplateRenderer : ITemplateRenderer, IShortc
                 parsed.Messages.Select(m => m.ToString()).ToList());
         }
 
+        // B4.6：只有**重载**（缓存中已存在且 mtime stale）才失效 partialCached 结果；
+        // 首次载入新模板不构成既有 partial 结果的输入变化。原实现每次载入都清，
+        // 首轮并行渲染按页反复丢弃重算
+        var reloaded = _templateCache.ContainsKey(templateName);
         _templateCache[templateName] = new CachedTemplate(parsed, templatePath, mtimeUtc);
-        // 模板重载说明磁盘模板可能变化，partialCached 结果缓存必须失效
-        _partialResultCache.Clear();
-        _storeUseCache.Clear();
+        if (reloaded)
+        {
+            _partialResultCache.Clear();
+            _storeUseCache.Clear();
+        }
         return parsed;
     }
 
     /// <summary>页面感知的物理模板存在性（不含内置兜底）</summary>
-    public bool PageTemplateExists(PageTemplateQuery query) => ResolvePageTemplatePath(query) is not null;
+    public bool PageTemplateExists(PageTemplateQuery query) => ResolvePageTemplatePathCached(query) is not null;
+
+    /// <summary>缓存版页面模板路径解析（含负缓存；构建级有效）</summary>
+    private string? ResolvePageTemplatePathCached(PageTemplateQuery query)
+    {
+        if (_pagePathCache.TryGetValue(query, out var cached))
+        {
+            return cached;
+        }
+        var path = ResolvePageTemplatePath(query);
+        if (_pagePathCache.Count < 8192)
+        {
+            _pagePathCache[query] = path;
+        }
+        return path;
+    }
 
     private string? ResolvePageTemplatePath(PageTemplateQuery query)
     {
@@ -2039,11 +2067,14 @@ public sealed partial class ScribanTemplateRenderer : ITemplateRenderer, IShortc
                 parsed.Messages.Select(m => m.ToString()).ToList());
         }
 
+        // B4.6：同同步路径——仅重载失效（原实现把"首次载入"也当变化，
+        // 首轮并行渲染反复丢弃已算出的 partialCached 结果）
+        var reloaded = _templateCache.ContainsKey(templateName);
         _templateCache[templateName] = new CachedTemplate(parsed, templatePath, mtimeUtc);
-        // 模板文件被重载（mtime stale 或首次载入）说明磁盘模板可能已变化，
-        // partialCached 结果缓存必须失效——否则 Serve 长驻渲染下改 partial 源文件
-        // 后页面仍渲染旧输出（缓存条目按渲染器生命周期存活，无 mtime 检测）
-        _partialResultCache.Clear();
+        if (reloaded)
+        {
+            _partialResultCache.Clear();
+        }
         return parsed;
     }
 
@@ -2124,6 +2155,7 @@ public sealed partial class ScribanTemplateRenderer : ITemplateRenderer, IShortc
     /// </summary>
     public void InvalidateMtimeCache()
     {
+        _pagePathCache.Clear();
         _mtimeCache.Clear();
         _lookup?.Invalidate();
         // 路径解析缓存（含负缓存）随构建边界失效：构建间模板可能增删改名
@@ -2350,6 +2382,10 @@ public sealed partial class ScribanTemplateRenderer : ITemplateRenderer, IShortc
 
     private Scriban.TemplateContext CreateScribanContext(FlintTemplateContext context)
     {
+        // B1.12：登记当前渲染页——站点对象全构建共享，菜单 is_active 只能在
+        // 成员读取时按"此刻渲染哪一页"计算。同步前缀写入，渲染内并行子任务继承
+        BuildRenderStateAccess.SetCurrentPageRelPermalink(context.Page.RelPermalink);
+
         // 安全契约决策（见 README「HTML 转义契约」）：Scriban 默认不启用
         // HTML 自动转义——Flint 保持该默认，模板输出不做上下文转义矩阵，
         // 内容可信性由内容管线与模板作者负责（对齐 Hugo safe* 恒等语义）
