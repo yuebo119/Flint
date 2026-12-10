@@ -258,10 +258,38 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
         // params.Foo / params.foo 两种形态都应命中——注册访问器返回
         // OrdinalIgnoreCase 副本（Fluid 的字典成员访问走字典自身比较器，
         // ModelNamesComparer 管不了 CLR 字典）
+        // 注意：Fluid 3 的注册表按**精确名**查找（DefaultMemberAccessStrategy
+        // 的 Dictionary<AccessorKey> 用 Ordinal 比较），传入的 stringComparer
+        // 只作用于访问器内部的成员名过滤；而 FlintMemberAccessStrategy 只做
+        // snake_case→PascalCase 归一（无下划线名原样）。故每个拦截成员必须
+        // 同时注册 Pascal 与小写两个键，否则模板写 page.title 会落到反射路径
         MemberAccessStrategyExtensions.Register<PageContext, object>(strategy, "Params",
-            static (page, _) => CaseInsensitiveCopy(page.Params));
+            static (page, _) => BuildParamsView(page.Params));
+        MemberAccessStrategyExtensions.Register<PageContext, object>(strategy, "params",
+            static (page, _) => BuildParamsView(page.Params));
         MemberAccessStrategyExtensions.Register<SiteContext, object>(strategy, "Params",
-            static (site, _) => CaseInsensitiveCopy(site.Params));
+            static (site, _) => BuildParamsView(site.Params));
+        MemberAccessStrategyExtensions.Register<SiteContext, object>(strategy, "params",
+            static (site, _) => BuildParamsView(site.Params));
+        // B0.4 严格转义：非 HTML 文本字段在开关开启时实体化，关闭时原值
+        // （注册访问器后与默认反射等价）。Content/Summary/inner 不在此列——
+        // 它们是已渲染 HTML，整站转义会二次编码（见 README「HTML 转义契约」）
+        MemberAccessStrategyExtensions.Register<PageContext, object>(strategy, "Title",
+            static (page, _) => (object?)StrictTemplateEscaper.Text(page.Title) ?? "");
+        MemberAccessStrategyExtensions.Register<PageContext, object>(strategy, "title",
+            static (page, _) => (object?)StrictTemplateEscaper.Text(page.Title) ?? "");
+        MemberAccessStrategyExtensions.Register<PageContext, object>(strategy, "Description",
+            static (page, _) => (object?)StrictTemplateEscaper.Text(page.Description) ?? "");
+        MemberAccessStrategyExtensions.Register<PageContext, object>(strategy, "description",
+            static (page, _) => (object?)StrictTemplateEscaper.Text(page.Description) ?? "");
+        MemberAccessStrategyExtensions.Register<SiteContext, object>(strategy, "Title",
+            static (site, _) => (object?)StrictTemplateEscaper.Text(site.Title) ?? "");
+        MemberAccessStrategyExtensions.Register<SiteContext, object>(strategy, "title",
+            static (site, _) => (object?)StrictTemplateEscaper.Text(site.Title) ?? "");
+        MemberAccessStrategyExtensions.Register<MenuItem, object>(strategy, "Name",
+            static (item, _) => (object?)StrictTemplateEscaper.Text(item.Name) ?? "");
+        MemberAccessStrategyExtensions.Register<MenuItem, object>(strategy, "name",
+            static (item, _) => (object?)StrictTemplateEscaper.Text(item.Name) ?? "");
     }
 
     /// <summary>
@@ -485,7 +513,7 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
         {
             ["page"] = context.Page,
             ["site"] = context.Site,
-            ["params"] = CaseInsensitiveCopy(context.Params),
+            ["params"] = BuildParamsView(context.Params),
             ["data"] = CaseInsensitiveCopy(context.Data),
             // Hugo .Pages 语义：term 页为词条页面列表；未设置时回落全站 regular_pages
             ["pages"] = context.Pages is not null ? context.Pages : context.Site.RegularPages,
@@ -551,6 +579,16 @@ public sealed partial class FluidTemplateRenderer : ITemplateRenderer, IShortcod
         fluidContext.AmbientValues[DepsKey] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         return fluidContext;
     }
+
+    /// <summary>
+    /// 参数视图（B0.4）：严格转义开启时返回递归转义副本（字符串实体化、
+    /// 嵌套字典/列表递归），关闭时走 <see cref="CaseInsensitiveCopy"/> 缓存副本。
+    /// 严格副本不缓存：opt-in 场景站点规模有限，避免按开关分叉缓存键
+    /// </summary>
+    private static object BuildParamsView(IReadOnlyDictionary<string, object> source) =>
+        StrictTemplateEscaper.Enabled
+            ? StrictTemplateEscaper.Value(source)!
+            : CaseInsensitiveCopy(source);
 
     /// <summary>复制为 OrdinalIgnoreCase 字典（源已忽略大小写时原样返回，免复制）</summary>
     internal static object CaseInsensitiveCopy(IReadOnlyDictionary<string, object> source)

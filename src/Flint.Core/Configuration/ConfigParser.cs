@@ -926,7 +926,9 @@ public static partial class ConfigParser
             {
                 ["httpTimeout"] = security.HttpTimeout,
                 ["allowedDomains"] = security.AllowedDomains.ToList(),
-                ["allowedCommands"] = security.AllowedCommands.ToList()
+                ["allowedCommands"] = security.AllowedCommands.ToList(),
+                // B0.4：严格转义开关（解析侧读取；写回缺此项会让 config 往返丢失）
+                ["autoEscapeTemplates"] = security.AutoEscapeTemplates
             };
         }
 

@@ -91,6 +91,9 @@ public sealed partial class SiteBuilder
             var config = options.PreloadedConfig ?? await _configLoader.AutoLoadAsync(
                 options.SourcePath, cancellationToken);
 
+            // B0.4：严格模板转义开关随配置生效（构建级，作用域内固定）
+            BuildRenderStateAccess.SetAutoEscapeTemplates(config.Security.AutoEscapeTemplates);
+
             // 短代码注册（B1.2）：增量路径同样刷新注册表——长驻实例的注册状态
             // 不能依赖"上次全量构建时的文件内容"，短代码文件变化后必须先重注册
             //（随后 forcesFullAssemble 会因共享 identity 转全量，重解析全部内容）

@@ -224,10 +224,14 @@ Hugo 主题（`.html`）与迁移产物走 Scriban。同一站点里 `.liquid` �
 
 ### 安全须知：HTML 转义契约
 
-Flint **不自动转义**模板输出——`page.title`、`page.content` 原样写入页面。
-自己写的站点这通常正合适；内容来自**不可信来源**（访客投稿、外部导入）
-时，模板里显式 `{{ transform.HTMLEscape page.title }}`。`safe*` 函数是
-恒等标记，不提供转义保护；Markdown 正文的原始 HTML由
+Flint **默认不自动转义**模板输出——`page.title`、`page.content` 原样写入页面。
+自己写的站点这通常正合适；内容来自**不可信来源**（访客投稿、外部导入）时，
+两种做法：模板里显式 `{{ transform.HTMLEscape page.title }}`，或开启严格转义
+`[security] autoEscapeTemplates = true`——开启后 Title/Description/Params/
+菜单名等**文本字段**在模板取值时按 HTML 实体转义，`.Content`/`summary`/`inner`
+等已渲染 HTML 与 `safe*` 返回的 SafeString 原样（两个引擎都没有 Go
+html/template 的上下文分析能力，整站转义会把正文二次编码，故默认关闭）。
+`safe*` 函数是恒等标记，不提供转义保护；Markdown 正文的原始 HTML 由
 `markup.goldmark.renderer.unsafe` 控制。
 
 ### 用主题：站点永远优先

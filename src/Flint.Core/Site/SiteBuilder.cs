@@ -160,6 +160,9 @@ public sealed partial class SiteBuilder : ISiteBuilder
             var config = options.PreloadedConfig ?? await _configLoader.AutoLoadAsync(
                 options.SourcePath, cancellationToken);
 
+            // B0.4：严格模板转义开关随配置生效（构建级，作用域内固定）
+            BuildRenderStateAccess.SetAutoEscapeTemplates(config.Security.AutoEscapeTemplates);
+
             // 1.5 注册站点级短代码（layouts/shortcodes/*.html，对齐 Hugo"短代码即模板"；
             // 项目模板覆盖内置同名短代码）
             RegisterSiteShortcodes(options.SourcePath, config);

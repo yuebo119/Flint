@@ -63,7 +63,8 @@
 - lockfile 写入前剥离 http/https userinfo；git 模块安装 staging→backup→换入原子化；
   `.git` 元数据判定改精确段比较。
 - HTML 属性位恒常编码（img 的 src/srcset/sizes/alt、代码块 lang）；`safe*` 返回
-  `SafeString`；`security.autoEscapeTemplates` 为预留开关（**执行层未实现**，见偏差）。
+  `SafeString`；`security.autoEscapeTemplates` 严格开关**已实现执行层**（默认关，
+  见偏差表 B0.4 行）。
 
 ## 7. serve 配置快照（B6.2）
 
@@ -74,8 +75,8 @@ DevServer 首次构建建立配置快照，内容保存事件复用；配置类�
 
 | 项 | 方案 | 实际 | 原因 |
 | --- | --- | --- | --- |
-| B0.4 严格转义 | 开关开启时全局实体转义 | 只有配置项与拼接点编码 | **不可行**：两个引擎都没有输出拦截点（Fluid 3.x 的 IFluidTemplate 只有 RenderAsync，无同步/可包装输出节点），逐输出点改造属 L 级重构 |
-| B1.12 菜单 IsActive | 每页投影 active | `MenuBuilder.Build(currentPath)` 能力保留，站点级 IsActive 未接 | **架构级**：`site.menus` 是站点级共享对象（CWT 缓存），按页投影需站点对象按页重建，万页成本显著上升 |
+| B0.4 严格转义 | 开关开启时全局实体转义 | **已做（严格模式子集）**：`security.autoEscapeTemplates=true` 时 Title/Description/Params/菜单名在模型取值时实体化，`.Content`/`summary`/`inner` 与 SafeString 原样；开关存构建作用域实例（并行构建隔离）；Fluid 访问器按精确名注册 Pascal+小写双键（Fluid 3 注册表 Ordinal 查找） | 引擎无输出拦截点，采用"文本字段模型层转义"替代全局拦截；正文二次编码风险由默认关闭规避 |
+| B1.12 菜单 IsActive | 每页投影 active | **已做**：`BuildRenderStateAccess` 独立 AsyncLocal 当前页；Fluid 侧 `ActiveMenuItems`（IReadOnlyList 按页重算+缓存）、Scriban 侧 `MenuCollectionProjection`（重写 `ScriptObject.TryGetValue`，按「页+菜单」缓存上限 256）；规则收口 `MenuBuilder.ComputeIsActive`（修 `/posts` 误匹配 `/posts-other`） | 未按"站点对象按页重建"实现：站点对象保持共享，只投影菜单值 |
 | B4.2 模板计划索引 | query 五元组缓存 | **已做**：两渲染器 ResolvePageTemplatePath 值语义缓存（含负缓存），每页候选链 2~3 次降为 1 次 | — |
 | B4.3 站点索引 | path/kind/parent/tag 倒排 | **已做**（Scriban 侧）：PageLookupIndex 一次 O(N) 构建，ContainerChain 与 GetPage 查表；未命中回退线性（子路径语义保持） | Fluid 侧无 GetPage/Parent 投影，无需索引 |
 | B4.5 hook 上下文复用 | stub 单例 + Liquid 同步入口 | **部分**：stub PageContext/SiteContext 已提静态单例；同步入口不可行（Fluid 3.x 无同步渲染 API，反编译确认） | — |
@@ -87,7 +88,10 @@ DevServer 首次构建建立配置快照，内容保存事件复用；配置类�
 
 ## 9. 验证基线
 
-- Core 1667 项（Skipped 2 为环境项）；集成全量 1668 项（856.76s 完整运行全绿）。
+- Core 1687 项（Skipped 2 为环境项）；集成全量 1673 项（分批全绿：BuildPipeline 141 /
+  Templates 225 / Cli 184 / Content 300 / Configuration 178 / DevServer 82 /
+  ErrorHandling 84 / ErrorInjection 26 / Assets 68 / Generators 66 / Modules 47 /
+  Performance 47 / Smoke 6 / TestData 57 / Utilities 113 / Fixtures 49）。
 - 万页 AOT：冷构建 2681ms / 无变化 473ms / 小改 515ms；产物与 `--no-cache` 构建 diff 0。
 - perf gate 9 项全 PASS（增量 49.5/50.4ms，目标 45~65ms）。
 - S3 反向验证：B1.2 短代码、B1.4 词条清理、B1.5 依赖键、B1.9 深合并均经"禁用红/启用绿"闭环。

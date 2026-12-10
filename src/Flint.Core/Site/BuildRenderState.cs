@@ -64,6 +64,12 @@ internal sealed class BuildRenderState
     /// 构建（O(N)），让 .GetPage / .Parent 链从逐页线性扫描降为查表
     /// </summary>
     public PageLookupIndex? PageIndex { get; set; }
+
+    /// <summary>
+    /// 严格模板转义开关（B0.4）：构建级固定值，渲染期只读。
+    /// 存在实例上使并行构建（集成测试同进程多站点）互不污染
+    /// </summary>
+    public bool AutoEscapeTemplates { get; set; }
 }
 
 /// <summary>
@@ -159,6 +165,18 @@ internal static class BuildRenderStateAccess
 
     /// <summary>取当前渲染页 RelPermalink（未设置时为 null）</summary>
     public static string? GetCurrentPageRelPermalink() => CurrentPageRel.Value;
+
+    /// <summary>
+    /// 严格模板转义开关（B0.4，<c>[security] autoEscapeTemplates</c>）：构建级固定，
+    /// 由 SiteBuilder 两入口在配置加载后设置。开启时非 HTML 文本字段
+    /// （Title/Description/Params/菜单名）在模型取值时实体转义；
+    /// Content/Summary/inner 等已渲染 HTML 与 SafeString 原样。
+    /// **存在作用域实例上**（不是进程静态）：并行构建/测试各执行流独立
+    /// </summary>
+    public static bool AutoEscapeTemplates => Scope.AutoEscapeTemplates;
+
+    /// <summary>设置严格转义开关（构建入口配置加载后调用）</summary>
+    public static void SetAutoEscapeTemplates(bool enabled) => Scope.AutoEscapeTemplates = enabled;
 
     /// <summary>登记当前构建的全量站点页面（站点渲染开始时调用）</summary>
     public static void SetCurrentSitePages(IReadOnlyList<PageContext> pages)

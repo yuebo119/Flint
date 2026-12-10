@@ -416,7 +416,7 @@ Flint build [选项]
 - `--minify` 不作用于 `static/`（对齐 Hugo：static 原样发布）；需要压缩的样式请放 `assets/`
 - 同名输出路径时 `static/` 覆盖 `assets/`（此前实现与文档相反，已修正）
 
-**模板转义（安全）**：引擎自行拼接 HTML 的属性位（`src`/`srcset`/`sizes`/`alt`/代码块 `class`）恒常做 HTML 属性编码。`safeHTML`/`safe_html` 等过滤器返回显式 SafeString 类型。`[security] autoEscapeTemplates = true` 为预留的严格转义开关（默认 false）：两个模板引擎都没有 Go html/template 的上下文分析能力，整站强制转义会把 `.Content`/`inner` 等已渲染 HTML 二次转义，仅建议内容全部来自数据的站点试用。
+**模板转义（安全）**：引擎自行拼接 HTML 的属性位（`src`/`srcset`/`sizes`/`alt`/代码块 `class`）恒常做 HTML 属性编码。`safeHTML`/`safe_html` 等过滤器返回显式 SafeString 类型。`[security] autoEscapeTemplates = true` 开启严格转义（默认 false）：Title/Description/Params/菜单名等**文本字段**在模板取值时按 HTML 实体转义（`& < > " '`），`.Content`/`summary`/`inner` 等已渲染 HTML 与 SafeString 原样输出。两个模板引擎都没有 Go html/template 的上下文分析能力，整站强制转义会把正文二次编码，故默认关闭，仅建议内容全部来自数据的站点开启。
 
 **构建警告**（不阻断构建，输出在"警告 (N)"段）：
 

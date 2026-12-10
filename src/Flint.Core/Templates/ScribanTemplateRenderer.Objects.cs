@@ -323,7 +323,7 @@ public sealed partial class ScribanTemplateRenderer
                 ? BuildPaginatorObject(page.Paginator)
                 : null;
 
-            SetValue("title", page.Title, false);
+            SetValue("title", StrictTemplateEscaper.Text(page.Title), false);
             SetValue("content", page.Content, false);
             SetValue("output_format", page.OutputFormat, false);
             SetValue("permalink", page.Permalink, false);
@@ -341,7 +341,7 @@ public sealed partial class ScribanTemplateRenderer
             SetValue("categories", page.Categories, false);
             SetValue("word_count", page.WordCount, false);
             SetValue("reading_time", ReadingMinutes(page.ReadingTime), false);
-            SetValue("description", page.Description, false);
+            SetValue("description", StrictTemplateEscaper.Text(page.Description), false);
             SetValue("summary", page.Summary, false);
             SetValue("type", page.Type, false);
             SetValue("layout", page.Layout, false);
@@ -432,7 +432,7 @@ public sealed partial class ScribanTemplateRenderer
             SetValue("Scratch", store, false);
 
             // Hugo 兼容别名（大写开头）
-            SetValue("Title", page.Title, false);
+            SetValue("Title", StrictTemplateEscaper.Text(page.Title), false);
             SetValue("Content", page.Content, false);
             SetValue("Permalink", page.Permalink, false);
             SetValue("RelPermalink", page.RelPermalink, false);
@@ -2088,8 +2088,8 @@ public sealed partial class ScribanTemplateRenderer
             o[name.Length > 0 ? char.ToUpperInvariant(name[0]) + name[1..] : name] = value;
         }
 
-        SetBoth("title", page.Title);
-        SetBoth("description", page.Description);
+        SetBoth("title", StrictTemplateEscaper.Text(page.Title));
+        SetBoth("description", StrictTemplateEscaper.Text(page.Description));
         // summary 只投影**显式 front matter**值（探针 v0.166：自动摘要不进 .Params，
         // narrow 首页 meta description、clarity 摘要钩子依赖该判定）
         SetBoth("summary", page.ExplicitSummary);
@@ -2207,15 +2207,15 @@ public sealed partial class ScribanTemplateRenderer
             // RelPermalink 为相对路径（对齐 Hugo .RelPermalink 语义）——主题把它
             // 放进 href 或与锚点拼接时，绝对 URL 会产出错误链接
             var rel = ToRelPermalink(term.Permalink);
-            SetValue("title", term.Name, false);
-            SetValue("name", term.Name, false);
+            SetValue("title", StrictTemplateEscaper.Text(term.Name), false);
+            SetValue("name", StrictTemplateEscaper.Text(term.Name), false);
             SetValue("rel_permalink", rel, false);
             SetValue("permalink", term.Permalink, false);
             SetValue("count", term.Count, false);
             SetValue("slug", term.Slug, false);
 
-            SetValue("Title", term.Name, false);
-            SetValue("Name", term.Name, false);
+            SetValue("Title", StrictTemplateEscaper.Text(term.Name), false);
+            SetValue("Name", StrictTemplateEscaper.Text(term.Name), false);
             SetValue("RelPermalink", rel, false);
             SetValue("Permalink", term.Permalink, false);
             SetValue("Count", term.Count, false);
@@ -2318,7 +2318,7 @@ public sealed partial class ScribanTemplateRenderer
 
         return new DependencyTrackingScriptObject
         {
-            ["title"] = site.Title,
+            ["title"] = StrictTemplateEscaper.Text(site.Title),
             ["base_url"] = site.BaseURL,
             ["home"] = lazyHome,
             ["Home"] = lazyHome,
@@ -2367,7 +2367,7 @@ public sealed partial class ScribanTemplateRenderer
             ["mainsections"] = siteMainSections,
 
             // Hugo 兼容别名
-            ["Title"] = site.Title,
+            ["Title"] = StrictTemplateEscaper.Text(site.Title),
             ["BaseURL"] = site.BaseURL,
             ["Language"] = site.Language,
             ["Pages"] = lazyPages,
@@ -2486,7 +2486,8 @@ public sealed partial class ScribanTemplateRenderer
     {
         IReadOnlyDictionary<string, object> dict => BuildParamsObject(dict),
         IList<object> list => new ScriptArray(list.Select(WrapParamValue)),
-        _ => value
+        // B0.4：严格模式下字符串实体化（字典/列表已由上面两分支递归）
+        _ => StrictTemplateEscaper.Value(value)
     };
 
     /// <summary>camelCase/PascalCase 键 → snake_case（mainSections → main_sections）</summary>
@@ -2831,13 +2832,13 @@ public sealed partial class ScribanTemplateRenderer
         {
             _term = term;
             // 设置基本属性（不需要转换页面）
-            SetValue("name", term.Name, false);
+            SetValue("name", StrictTemplateEscaper.Text(term.Name), false);
             SetValue("slug", term.Slug, false);
             SetValue("count", term.Count, false);
             SetValue("permalink", term.Permalink, false);
 
             // Hugo 兼容
-            SetValue("Name", term.Name, false);
+            SetValue("Name", StrictTemplateEscaper.Text(term.Name), false);
             SetValue("Slug", term.Slug, false);
             SetValue("Count", term.Count, false);
             SetValue("Permalink", term.Permalink, false);
@@ -3262,7 +3263,7 @@ public sealed partial class ScribanTemplateRenderer
         var isActive = Flint.Core.Site.MenuBuilder.ComputeIsActive(item.URL, currentPath);
         return new ScriptObject
         {
-            ["name"] = item.Name,
+            ["name"] = StrictTemplateEscaper.Text(item.Name),
             ["url"] = item.URL,
             ["weight"] = item.Weight,
             ["identifier"] = item.Identifier,
@@ -3274,7 +3275,7 @@ public sealed partial class ScribanTemplateRenderer
             ["is_active"] = isActive,
 
             // Hugo 兼容
-            ["Name"] = item.Name,
+            ["Name"] = StrictTemplateEscaper.Text(item.Name),
             ["URL"] = item.URL,
             ["Weight"] = item.Weight,
             ["Identifier"] = item.Identifier,
