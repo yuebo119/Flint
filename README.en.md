@@ -22,31 +22,31 @@ delivered as a NativeAOT single file.
 
 ---
 
-**10k-page cold-build matrix (11 engines, 2026-12-09, full-protocol run)**
+**10k-page cold-build matrix (11 engines, 2026-12-10, full-protocol run)**
 
 | Rank | Engine (version) | 10k cold-build median | vs fastest | Language | Peak RSS (MB) |
 | --: | --- | ---: | ---: | --- | ---: |
-| 1 | **Flint Fluid (0.4.1 AOT)** | **2832ms** | **1.00x** | C# (.NET 11) | **186** |
-| 2 | Flint Scriban (0.4.1 AOT) | 3121ms | 1.10x | C# (.NET 11) | 339 |
-| 3 | Hugo 0.172.0 | 4846ms | 1.71x | Go | 278 |
-| 4 | Zola 0.23.6 | 4988ms | 1.76x | Rust | 136 |
-| 5 | Eleventy 3.1.8 | 11014ms | 3.89x | JavaScript (Node) | 407 |
-| 6 | MkDocs 1.6.1 (pruned nav) | 13218ms | 4.67x | Python | 77 |
-| 7 | Jekyll 4.4.1 | 16473ms | 5.82x | Ruby | 159 |
-| 8 | Hexo 8.1.2 | 33964ms | 11.99x | JavaScript (Node) | 817 |
-| 9 | VitePress 1.6.4 | 65690ms | 23.19x | TypeScript (Node) | 3078 |
-| 10 | Astro 7.4.13 | 67042ms | 23.67x | TypeScript (Node) | 2279 |
-| 11 | Gatsby 5.16.1 | 71474ms | 25.23x | TypeScript (Node) | 1557 |
+| 1 | **Flint Fluid (0.4.1 AOT)** | **2249ms** | **1.00x** | C# (.NET 11) | **246** |
+| 2 | Flint Scriban (0.4.1 AOT) | 2433ms | 1.08x | C# (.NET 11) | 383 |
+| 3 | Zola 0.23.6 | 4117ms | 1.83x | Rust | 134 |
+| 4 | Hugo 0.172.0 | 4259ms | 1.89x | Go | 284 |
+| 5 | Eleventy 3.1.8 | 9975ms | 4.44x | JavaScript (Node) | 396 |
+| 6 | MkDocs 1.6.1 (pruned nav) | 12627ms | 5.62x | Python | 78 |
+| 7 | Jekyll 4.4.1 | 15924ms | 7.08x | Ruby | 159 |
+| 8 | Hexo 8.1.2 | 53255ms | 23.68x | JavaScript (Node) | 803 |
+| 9 | VitePress 1.6.4 | 58035ms | 25.81x | TypeScript (Node) | 3067 |
+| 10 | Astro 7.4.13 | 62100ms | 27.62x | TypeScript (Node) | 2452 |
+| 11 | Gatsby 5.16.1 | 63493ms | 28.24x | TypeScript (Node) | 1562 |
 
 Scope: identical 10,000-page corpus per arm, cold builds, median of 3
 rounds including process startup, single-window run on Windows 10 x64
-(9.4% CPU load before the run), ratios normalized to the fastest arm;
-across machines only the ranking holds. Hugo merged `extended` into the
-single release line starting with 0.170.0.
+(7.7% CPU load before the run, 0.1% to 1.0% per round), ratios normalized to
+the fastest arm; across machines only the ranking holds. Hugo merged
+`extended` into the single release line starting with 0.170.0.
 
-Checks: per-round CPU load recorded (0.2% to 8.9%), every arm passed the
-"freshly generated" and body-sample checks, zero empty files. Full report:
-[results/run-20261209-164217.md](benchmarks/ssg-matrix/results/run-20261209-164217.md).
+Checks: every arm passed the "freshly generated" and body-sample checks,
+zero empty files. Full report:
+[results/run-20261210-135959.md](benchmarks/ssg-matrix/results/run-20261210-135959.md).
 
 Notes: MkDocs runs with a pruned nav (`nav` lists only the home page; all
 10k pages are still rendered); VitePress enables `metaChunk` and disables
@@ -78,7 +78,7 @@ carries Hugo theme compatibility. `engine = auto` routes by template
 extension, both can coexist in one site, and pure-Liquid sites never load
 Scriban.
 
-**Build performance** — 10k-page cold builds in 2.8s (0.58x Hugo 0.172, fastest
+**Build performance** — 10k-page cold builds in 2.2s (0.53x Hugo 0.172, fastest
 of 11 SSGs in the same-window matrix); 64ms dependency-graph incrementals
 (500-page site, single-file change, in-process suite) rebuilding only
 affected pages; the `--cache` persistent content cache cuts repeat-build
@@ -380,8 +380,8 @@ difference is mostly machine state; within one window, 0.169.0 to 0.172.0 moves
 4877ms to 4446ms (about 9%), so the version upgrade is not the main factor.
 
 The matrix at the top of this document is collected by the ssg-matrix harness
-(11 engines, same window, 2026-12-09; the same 10k corpus measures
-4846ms / 3121ms / 2832ms); this table is collected by bench ssg. The two use
+(11 engines, same window, 2026-12-10; the same 10k corpus measures
+4259ms / 2433ms / 2249ms); this table is collected by bench ssg. The two use
 different corpus generators and station configs, so absolute values cannot be
 carried across tables; each table's ratios hold only within that table.
 
@@ -433,7 +433,7 @@ Optimization ledger and tooling: `docs/PERFORMANCE-OPTIMIZATION.md` and
 |---|---|---|---|---|---|---|
 | Runtime | **C# / .NET 11+, AOT single-file app** | Go single binary | Node + dep tree | Node + dep tree | Ruby + gems | Node + dep tree |
 | Template system | **Fluid/Liquid (primary for new sites) + Scriban (Hugo theme compatibility)** | Go template (deliberately restricted) | UI components (React/Vue/Svelte…) | Multi-engine (Liquid/Nunjucks/EJS…) | Liquid | EJS / Pug etc. |
-| Build performance (10k pages) | **1.00x (fastest, 2.8s)** | 1.71x | 23.67x | 3.89x | 5.82x | 11.99x |
+| Build performance (10k pages) | **1.00x (fastest, 2.2s)** | 1.89x | 27.62x | 4.44x | 7.08x | 23.68x |
 | Incremental builds | **64ms (500 pages)** | supported | supported | supported | limited | file-level skip |
 | Asset pipeline | **Sass + TS type stripping + minify + fingerprint** | Hugo Pipes (Extended) | Vite toolchain | plugins | plugins | plugins |
 | Image processing | **resize/fit/fill/crop, responsive** | built-in | sharp ecosystem | plugins | plugins | plugins |
