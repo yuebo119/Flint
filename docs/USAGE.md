@@ -16,48 +16,72 @@
 
 ## 安装
 
-### 从源码构建
+### 预编译二进制（推荐）
+
+从 [Releases](https://github.com/yuebo119/Flint/releases/latest) 下载对应平台文件，单文件、无运行时依赖。各平台文件名与体积见 README 的[安装表](../README.md#安装)。
 
 ```bash
-# 克隆仓库
-git clone https://github.com/your-org/Flint.git
-cd Flint/Flint
+# Linux x64（arm64 换文件名）
+curl -LO https://github.com/yuebo119/Flint/releases/download/v0.4.2/Flint-v0.4.2-linux-x64
+chmod +x Flint-v0.4.2-linux-x64
+sudo mv Flint-v0.4.2-linux-x64 /usr/local/bin/flint
 
-# 构建 Native AOT 版本 (Windows)——必须显式 -p:PublishAot=true，否则产出 ~89MB 非 AOT 单文件
+# macOS Apple Silicon（Intel 用 -osx-x64；浏览器下载时需去隔离属性）
+curl -LO https://github.com/yuebo119/Flint/releases/download/v0.4.2/Flint-v0.4.2-osx-arm64
+chmod +x Flint-v0.4.2-osx-arm64
+sudo mv Flint-v0.4.2-osx-arm64 /usr/local/bin/flint
+xattr -d com.apple.quarantine /usr/local/bin/flint
+```
+
+Windows 下载 `Flint-v0.4.2-win-x64.exe`，放进 PATH 中的任意目录。
+
+系统要求：Windows 10/11 x64；Linux glibc 2.35+（Ubuntu 22.04+，Alpine 不可用）；macOS 15+。
+
+### 从源码构建
+
+需要 .NET SDK 11.0.100+ 与 Git。
+
+```bash
+git clone https://github.com/yuebo119/Flint.git
+cd Flint
+
+# Windows——必须显式 -p:PublishAot=true，否则产出非 AOT 单文件（体积约翻倍）
 dotnet publish src/Flint.Cli -c Release -r win-x64 -p:PublishAot=true -o ./publish
 
-# Linux
+# Linux / macOS（arm64 换 RID：linux-arm64 / osx-arm64）
 dotnet publish src/Flint.Cli -c Release -r linux-x64 -o ./publish
-
-# macOS (Apple Silicon)
-dotnet publish src/Flint.Cli -c Release -r osx-arm64 -o ./publish
 ```
 
 ### 添加到 PATH
 
-```bash
-# Windows PowerShell (管理员)
-$env:Path += ";$PWD\publish"
+源码构建的产物在 `./publish`，可执行文件名为 `Flint`（Linux/macOS）。链接成小写 `flint` 更符合 Unix 习惯：
 
-# Linux/macOS
-sudo cp publish/Flint /usr/local/bin/
+```bash
+# Linux / macOS
+sudo ln -s "$PWD/publish/Flint" /usr/local/bin/flint
+
+# Windows PowerShell（持久化到用户 PATH）
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+[Environment]::SetEnvironmentVariable("Path", "$userPath;$PWD\publish", "User")
 ```
 
 ### 验证安装
 
 ```bash
-Flint version        # 单行版本
-Flint version -v     # 附运行时/操作系统/架构
+flint version        # 单行版本
+flint version -v     # 附运行时/操作系统/架构
 ```
 
 输出示例:
+
 ```
-Flint v0.4.0 (.NET 11)
+Flint v0.4.2 (.NET 11)
 ```
 
 `-v` 输出:
+
 ```
-Flint v0.4.0
+Flint v0.4.2
 运行时: .NET 11.0.0
 操作系统: Microsoft Windows 10.0.19045
 架构: X64
@@ -70,7 +94,7 @@ Flint v0.4.0
 ### 创建新站点
 
 ```bash
-Flint new site my-blog
+flint new site my-blog
 cd my-blog
 ```
 
@@ -94,10 +118,10 @@ my-blog/
 
 ```bash
 # 创建文章
-Flint new content posts/hello-world.md
+flint new content posts/hello-world.md
 
 # 使用指定模板
-Flint new content posts/tutorial.md --kind tutorial
+flint new content posts/tutorial.md --kind tutorial
 ```
 
 ---
@@ -131,7 +155,7 @@ my-site/
 
 | 目录 | 说明 |
 |------|------|
-| `archetypes/` | 内容模板，用于 `Flint new content` 命令 |
+| `archetypes/` | 内容模板，用于 `flint new content` 命令 |
 | `content/` | Markdown 内容文件 |
 | `layouts/` | HTML 模板文件 |
 | `static/` | 静态资源，直接复制到输出目录 |
@@ -375,18 +399,18 @@ Hugo 主题兼容走 Scriban（`.html` 模板）。语法差异与选型见 `TEM
 
 ## 命令参考
 
-### Flint new - 创建新项目
+### flint new - 创建新项目
 
 ```bash
-Flint new site <name>              # 创建新站点
-Flint new content <path>           # 创建新内容
-Flint new content <path> --kind <archetype>  # 使用指定模板
+flint new site <name>              # 创建新站点
+flint new content <path>           # 创建新内容
+flint new content <path> --kind <archetype>  # 使用指定模板
 ```
 
-### Flint build - 构建站点
+### flint build - 构建站点
 
 ```bash
-Flint build [选项]
+flint build [选项]
 ```
 
 | 选项 | 简写 | 默认值 | 说明 |
@@ -426,10 +450,10 @@ Flint build [选项]
 | `FM002` | 解码后的正文出现替换字符 U+FFFD | 疑似非 UTF-8 编码，正文会乱码。另存为 UTF-8 即可 |
 | `CACHE001` | `.flint-cache/` 写入失败 | 本次产物不受影响，下次构建会退化为全量重读 |
 
-### Flint serve - 开发服务器
+### flint serve - 开发服务器
 
 ```bash
-Flint serve [选项]
+flint serve [选项]
 ```
 
 | 选项 | 简写 | 默认值 | 说明 |
@@ -444,10 +468,10 @@ Flint serve [选项]
 | `--no-cache` | - | false | 禁用持久缓存 |
 | `--verbose` | `-v` | false | 详细输出（根命令与子命令均可） |
 
-### Flint version - 版本信息
+### flint version - 版本信息
 
 ```bash
-Flint version
+flint version
 ```
 
 ---
@@ -457,7 +481,7 @@ Flint version
 ### 启动服务器
 
 ```bash
-Flint serve
+flint serve
 ```
 
 默认在 `http://localhost:1313` 启动，自动打开浏览器。
@@ -469,7 +493,7 @@ Flint serve
 ### 自定义端口
 
 ```bash
-Flint serve --port 8080
+flint serve --port 8080
 ```
 
 ---
@@ -479,7 +503,7 @@ Flint serve --port 8080
 ### 构建生产版本
 
 ```bash
-Flint build
+flint build
 ```
 
 输出到 `public/` 目录。
@@ -488,16 +512,16 @@ Flint build
 
 ```bash
 # 压缩输出
-Flint build --minify
+flint build --minify
 
 # 包含草稿
-Flint build --drafts
+flint build --drafts
 
 # 清理后构建
-Flint build --clean
+flint build --clean
 
 # 组合使用
-Flint build --clean --minify
+flint build --clean --minify
 ```
 
 ### 部署

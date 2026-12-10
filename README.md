@@ -99,26 +99,63 @@ Hugo 主题兼容；`engine = auto` 按模板扩展名自动路由，同一站�
 
 ## 🚀 快速开始
 
-### 环境要求
-
-- .NET SDK 11.0.100 或更高（仅构建 Flint 本体时需要；产出的 exe 无任何运行时依赖）
-- Git
-
 ### 安装
+
+预编译单文件二进制，无运行时依赖。从 [Releases](https://github.com/yuebo119/Flint/releases/latest) 下载对应平台：
+
+| 平台 | 文件（v0.4.2） | 体积 |
+|---|---|---|
+| Windows x64 | `Flint-v0.4.2-win-x64.exe` | 47.7 MB |
+| Linux x64 | `Flint-v0.4.2-linux-x64` | 44.9 MB |
+| Linux arm64 | `Flint-v0.4.2-linux-arm64` | 44.8 MB |
+| macOS Apple Silicon | `Flint-v0.4.2-osx-arm64` | 43.0 MB |
+| macOS Intel | `Flint-v0.4.2-osx-x64` | 45.9 MB |
+
+直链安装（把 `v0.4.2` 换成 Releases 页面上的最新 tag）：
+
+```bash
+# Linux x64（arm64 换文件名）
+curl -LO https://github.com/yuebo119/Flint/releases/download/v0.4.2/Flint-v0.4.2-linux-x64
+chmod +x Flint-v0.4.2-linux-x64
+sudo mv Flint-v0.4.2-linux-x64 /usr/local/bin/flint
+
+# macOS Apple Silicon（Intel 用 -osx-x64）
+curl -LO https://github.com/yuebo119/Flint/releases/download/v0.4.2/Flint-v0.4.2-osx-arm64
+chmod +x Flint-v0.4.2-osx-arm64
+sudo mv Flint-v0.4.2-osx-arm64 /usr/local/bin/flint
+# 浏览器下载而非 curl 时，额外去掉隔离属性
+xattr -d com.apple.quarantine /usr/local/bin/flint
+```
+
+Windows（PowerShell）：下载 exe 后放进 PATH 目录：
+
+```powershell
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\flint" | Out-Null
+Invoke-WebRequest -Uri "https://github.com/yuebo119/Flint/releases/download/v0.4.2/Flint-v0.4.2-win-x64.exe" -OutFile "$env:LOCALAPPDATA\flint\flint.exe"
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+[Environment]::SetEnvironmentVariable("Path", "$userPath;$env:LOCALAPPDATA\flint", "User")
+```
+
+系统要求：Windows 10/11 x64；Linux glibc 2.35+（Ubuntu 22.04+，Alpine 不可用）；macOS 15+。
+
+验证：`flint version`。
+
+### 从源码构建
+
+需要 .NET SDK 11.0.100+ 与 Git。用于参与开发，或目标平台没有对应二进制时。
 
 ```bash
 git clone https://github.com/yuebo119/Flint.git
 cd Flint
 
-# Windows（NativeAOT 单文件 ~41MB；缺 -p:PublishAot=true 会产出 ~89MB 非 AOT 单文件）
+# Windows（NativeAOT 单文件；缺 -p:PublishAot=true 会产出非 AOT 单文件，体积约翻倍）
 dotnet publish src/Flint.Cli -c Release -r win-x64 -p:PublishAot=true -o ./publish
 
-# Linux / macOS (Apple Silicon)
+# Linux / macOS（arm64 换 RID：linux-arm64 / osx-arm64）
 dotnet publish src/Flint.Cli -c Release -r linux-x64 -o ./publish
-dotnet publish src/Flint.Cli -c Release -r osx-arm64 -o ./publish
 ```
 
-把 `flint` 加入 PATH（否则 shell 找不到命令）：
+把 `./publish` 加入 PATH：
 
 ```bash
 # Windows（PowerShell，持久化到用户 PATH）
@@ -126,10 +163,8 @@ dotnet publish src/Flint.Cli -c Release -r osx-arm64 -o ./publish
 
 # Linux / macOS
 export PATH="$PWD/publish:$PATH"        # 当前会话
-sudo ln -s "$PWD/publish/flint" /usr/local/bin/flint   # 或软链一次到位
+sudo ln -s "$PWD/publish/Flint" /usr/local/bin/flint   # 产物名 Flint，链接为小写命令
 ```
-
-验证：`flint version`。
 
 ### 五分钟建站
 
@@ -180,7 +215,7 @@ draft: false
 
 ### 写模板：Fluid（Liquid，新站点默认）
 
-`Flint new site` 默认生成 `.liquid` 脚手架。Liquid 语法，成员大小写不敏感
+`flint new site` 默认生成 `.liquid` 脚手架。Liquid 语法，成员大小写不敏感
 且支持 snake_case，默认不转义：
 
 ```html
