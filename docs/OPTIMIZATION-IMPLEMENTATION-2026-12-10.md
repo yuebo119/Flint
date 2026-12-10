@@ -93,7 +93,8 @@ DevServer 首次构建建立配置快照，内容保存事件复用；配置类�
   ErrorHandling 84 / ErrorInjection 26 / Assets 68 / Generators 66 / Modules 47 /
   Performance 47 / Smoke 6 / TestData 57 / Utilities 113 / Fixtures 49）。
 - 万页 AOT：冷构建 2681ms / 无变化 473ms / 小改 515ms；产物与 `--no-cache` 构建 diff 0。
-- perf gate 9 项全 PASS（增量 49.5/50.4ms，目标 45~65ms）。
+- perf gate 9/9 PASS（2026-12-10 安静窗口复跑：小型 100 页 33.7ms +9.4%、
+  万页 1792.8ms +4.3%、增量 48.0ms +1.2%，阈值 20%）。
 - S3 反向验证：B1.2 短代码、B1.4 词条清理、B1.5 依赖键、B1.9 深合并均经"禁用红/启用绿"闭环。
 - B1.12/B0.4 主题矩阵：9 主题产物 diff 0（ananke/hugo-book/papermod/hugo-coder/
   blowfish/loveit/stack/techdoc/fixit）；relearn 的目录布局差异经 dc881f8 旧代码
