@@ -163,7 +163,7 @@ dotnet publish src/Flint.Cli -c Release -r linux-x64 -o ./publish
 
 # Linux / macOS
 export PATH="$PWD/publish:$PATH"        # 当前会话
-sudo ln -s "$PWD/publish/flint" /usr/local/bin/flint   # 或软链一次到位
+sudo ln -s "$PWD/publish/Flint" /usr/local/bin/flint   # 产物名 Flint，链接为小写命令
 ```
 
 ### 五分钟建站
@@ -215,7 +215,7 @@ draft: false
 
 ### 写模板：Fluid（Liquid，新站点默认）
 
-`Flint new site` 默认生成 `.liquid` 脚手架。Liquid 语法，成员大小写不敏感
+`flint new site` 默认生成 `.liquid` 脚手架。Liquid 语法，成员大小写不敏感
 且支持 snake_case，默认不转义：
 
 ```html

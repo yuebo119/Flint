@@ -173,7 +173,7 @@ Put `./publish` on your PATH:
 
 # Linux / macOS
 export PATH="$PWD/publish:$PATH"        # current session
-sudo ln -s "$PWD/publish/flint" /usr/local/bin/flint   # or a one-time symlink
+sudo ln -s "$PWD/publish/Flint" /usr/local/bin/flint   # binary is Flint; link as lowercase command
 ```
 
 ### A site in five minutes
@@ -229,7 +229,7 @@ a same-named template into `layouts/_markup/` (`render-link.html` /
 
 ### Writing Templates: Fluid (Liquid, default for new sites)
 
-`Flint new site` generates `.liquid` scaffolding by default. Liquid syntax,
+`flint new site` generates `.liquid` scaffolding by default. Liquid syntax,
 case-insensitive members with snake_case support, no output escaping by default:
 
 ```html
