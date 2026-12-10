@@ -26,8 +26,8 @@ delivered as a NativeAOT single file.
 
 | Rank | Engine (version) | 10k cold-build median | vs fastest | Language | Peak RSS (MB) |
 | --: | --- | ---: | ---: | --- | ---: |
-| 1 | **Flint Fluid (0.4.1 AOT)** | **2249ms** | **1.00x** | C# (.NET 11) | **246** |
-| 2 | Flint Scriban (0.4.1 AOT) | 2433ms | 1.08x | C# (.NET 11) | 383 |
+| 1 | **Flint Fluid (0.4.2 AOT)** | **2249ms** | **1.00x** | C# (.NET 11) | **246** |
+| 2 | Flint Scriban (0.4.2 AOT) | 2433ms | 1.08x | C# (.NET 11) | 383 |
 | 3 | Zola 0.23.6 | 4117ms | 1.83x | Rust | 134 |
 | 4 | Hugo 0.172.0 | 4259ms | 1.89x | Go | 284 |
 | 5 | Eleventy 3.1.8 | 9975ms | 4.44x | JavaScript (Node) | 396 |
