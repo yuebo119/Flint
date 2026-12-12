@@ -107,5 +107,6 @@
 | Console、时间注入、sync-over-async 棘轮 | FLINT-G13/G14/G17 |
 | 文档登记、API 版本一致、载体存在 | FLINT-G19/G20/G21 |
 | 文档不写易漂移的测试总数 | FLINT-G22 |
+| Markdown 相对链接存在性 | FLINT-G23 |
 | Fluid/Scriban 隔离、FluidRegister 清单 | `EngineIsolationTests`、`FluidRegisterConsistencyTests` |
 | 性能阈值 | `scripts/perf-baseline.json` + DevTools `perf` 门禁 |

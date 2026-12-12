@@ -1,4 +1,4 @@
-// gate-check：Flint 门禁扫描 FLINT-G1..G22（.ai/scripts/gate-check.sh 的 C# 移植）
+// gate-check：Flint 门禁扫描 FLINT-G1..G23（.ai/scripts/gate-check.sh 的 C# 移植）
 // 定位不变：TreatWarningsAsErrors=true 意味着"编译器即门禁"，G 表只覆盖编译器构不着的形态。
 // 棘轮基线 2026-09-04 实测，只许下调（下调必须附实测证据）。
 
@@ -38,7 +38,7 @@ internal static class GateCheckCommand
     internal static Command Build()
     {
         var allowDirty = new Option<bool>("--allow-dirty") { Description = "跳过 G15 工作树脏检查" };
-        var cmd = new Command("gate-check", "Flint 门禁扫描（FLINT-G1..G22）");
+        var cmd = new Command("gate-check", "Flint 门禁扫描（FLINT-G1..G23）");
         cmd.Options.Add(allowDirty);
 
         cmd.SetAction(parseResult => Run(parseResult.GetValue(allowDirty)));
@@ -54,7 +54,7 @@ internal static class GateCheckCommand
         var tests = Path.Combine(rootDir, "tests");
         var reporter = new Reporter();
 
-        Console.WriteLine("═══════ Flint 门禁扫描（FLINT-G1..G22）═══════");
+        Console.WriteLine("═══════ Flint 门禁扫描（FLINT-G1..G23）═══════");
         Console.WriteLine($"时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         Console.WriteLine("规范：Directory.Build.props + Directory.Packages.props + lessons.md");
         Console.WriteLine($"代码根：{rootDir}\n");
@@ -471,6 +471,54 @@ internal static class GateCheckCommand
         }
 
         reporter.CheckZero("FLINT-G22", "文档禁写易漂移的测试总数", g22);
+
+        // G23：Markdown 相对链接指向的文件/目录必须存在（已删文档残留引用）
+        var g23 = 0;
+        var linkFiles = new List<string>
+        {
+            Path.Combine(rootDir, "README.md"),
+            Path.Combine(rootDir, "README.en.md"),
+            Path.Combine(rootDir, "AGENTS.md"),
+            Path.Combine(rootDir, "perf-budgets.md"),
+        };
+        if (hasDocs)
+        {
+            linkFiles.AddRange(Directory.EnumerateFiles(docsDir, "*.md", SearchOption.AllDirectories));
+        }
+
+        var linkPattern = new Regex(@"\]\(([^)\s]+)");
+        foreach (var file in linkFiles.Where(File.Exists))
+        {
+            var rel = Path.GetRelativePath(rootDir, file).Replace('\\', '/');
+            foreach (Match m in linkPattern.Matches(Io.ReadAllText(file)))
+            {
+                var target = m.Groups[1].Value.Trim().Trim('<', '>');
+                if (target.Length == 0
+                    || target.StartsWith('#')
+                    || target.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                    || target.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                    || target.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)
+                    || target.StartsWith('/'))
+                {
+                    continue;
+                }
+
+                var hash = target.IndexOf('#');
+                if (hash >= 0)
+                {
+                    target = target[..hash];
+                }
+
+                var full = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, target));
+                if (!File.Exists(full) && !Directory.Exists(full))
+                {
+                    Console.WriteLine($"  断链：{rel} -> {target}");
+                    g23++;
+                }
+            }
+        }
+
+        reporter.CheckZero("FLINT-G23", "Markdown 相对链接存在性", g23);
 
         // ── 汇总 ──
         Console.WriteLine("\n═══════ 扫描完成 ═══════");
