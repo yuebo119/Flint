@@ -1,4 +1,4 @@
-// gate-check：Flint 门禁扫描 FLINT-G1..G18（.ai/scripts/gate-check.sh 的 C# 移植）
+// gate-check：Flint 门禁扫描 FLINT-G1..G20（.ai/scripts/gate-check.sh 的 C# 移植）
 // 定位不变：TreatWarningsAsErrors=true 意味着"编译器即门禁"，G 表只覆盖编译器构不着的形态。
 // 棘轮基线 2026-09-04 实测，只许下调（下调必须附实测证据）。
 
@@ -38,7 +38,7 @@ internal static class GateCheckCommand
     internal static Command Build()
     {
         var allowDirty = new Option<bool>("--allow-dirty") { Description = "跳过 G15 工作树脏检查" };
-        var cmd = new Command("gate-check", "Flint 门禁扫描（FLINT-G1..G18）");
+        var cmd = new Command("gate-check", "Flint 门禁扫描（FLINT-G1..G20）");
         cmd.Options.Add(allowDirty);
 
         cmd.SetAction(parseResult => Run(parseResult.GetValue(allowDirty)));
@@ -54,7 +54,7 @@ internal static class GateCheckCommand
         var tests = Path.Combine(rootDir, "tests");
         var reporter = new Reporter();
 
-        Console.WriteLine("═══════ Flint 门禁扫描（FLINT-G1..G18）═══════");
+        Console.WriteLine("═══════ Flint 门禁扫描（FLINT-G1..G20）═══════");
         Console.WriteLine($"时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         Console.WriteLine("规范：Directory.Build.props + Directory.Packages.props + lessons.md");
         Console.WriteLine($"代码根：{rootDir}\n");
@@ -314,6 +314,78 @@ internal static class GateCheckCommand
             .ToList();
         reporter.CheckRatchet("FLINT-G18", "裸 catch(Exception) 棘轮",
             g18Raw.Count, RatchetBareCatch, string.Join('\n', g18Raw));
+
+        // G19：文档登记双向一致（docs/*.md ↔ CONVENTIONS §9 表）
+        var g19 = 0;
+        var conventionsFile = Path.Combine(rootDir, "docs", "CONVENTIONS.md");
+        var registeredDocs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!File.Exists(conventionsFile))
+        {
+            Console.WriteLine($"  CONVENTIONS 不存在：{conventionsFile}");
+            g19++;
+        }
+        else
+        {
+            foreach (Match m in Regex.Matches(
+                         Io.ReadAllText(conventionsFile),
+                         @"`((?:docs|theme-migrator|demo-sites)/[^`]+\.md)`"))
+            {
+                registeredDocs.Add(m.Groups[1].Value.Replace('\\', '/'));
+            }
+
+            foreach (var doc in Directory.EnumerateFiles(Path.Combine(rootDir, "docs"), "*.md", SearchOption.TopDirectoryOnly))
+            {
+                var rel = Path.GetRelativePath(rootDir, doc).Replace('\\', '/');
+                if (!registeredDocs.Contains(rel))
+                {
+                    Console.WriteLine($"  文档未登记：{rel}");
+                    g19++;
+                }
+            }
+
+            foreach (var rel in registeredDocs)
+            {
+                if (rel.Contains('*'))
+                {
+                    continue;
+                }
+
+                if (!File.Exists(Path.Combine(rootDir, rel)))
+                {
+                    Console.WriteLine($"  登记项不存在：{rel}");
+                    g19++;
+                }
+            }
+        }
+
+        reporter.CheckZero("FLINT-G19", "文档登记双向一致（docs/*.md 与 CONVENTIONS 登记表）", g19);
+
+        // G20：文档适用版本与 Directory.Build.props 版本一致
+        var g20 = 0;
+        var propsText = File.Exists(propsFile) ? Io.ReadAllText(propsFile) : string.Empty;
+        var versionMatch = Regex.Match(propsText, "<Version>([^<]+)</Version>");
+        var apiDoc = Path.Combine(rootDir, "docs", "API.md");
+        if (!versionMatch.Success)
+        {
+            Console.WriteLine("  Directory.Build.props 缺少 <Version>");
+            g20++;
+        }
+        else if (!File.Exists(apiDoc))
+        {
+            Console.WriteLine("  docs/API.md 不存在");
+            g20++;
+        }
+        else
+        {
+            var apiVersion = Regex.Match(Io.ReadAllText(apiDoc), @"适用版本\s*\|\s*([0-9]+\.[0-9]+\.[0-9]+)");
+            if (!apiVersion.Success || apiVersion.Groups[1].Value != versionMatch.Groups[1].Value)
+            {
+                Console.WriteLine($"  版本不一致：props {versionMatch.Groups[1].Value} / docs/API.md {(apiVersion.Success ? apiVersion.Groups[1].Value : "未找到")}");
+                g20++;
+            }
+        }
+
+        reporter.CheckZero("FLINT-G20", "文档适用版本与 <Version> 一致", g20);
 
         // ── 汇总 ──
         Console.WriteLine("\n═══════ 扫描完成 ═══════");
