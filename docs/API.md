@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 适用版本 | 0.4.2（2026-12-10） |
-| 覆盖范围 | `Flint.Core` 全部 253 个 public 类型、1216 个 public 成员 |
+| 覆盖范围 | `Flint.Core` 全部 public 类型与成员；逐成员签名见 [api-reference.md](./api-reference.md) |
 | 逐成员签名 | [api-reference.md](./api-reference.md)，由脚本从源码生成 |
 | 本文性质 | 手写指南：对象模型、装配步骤、扩展点、稳定性约定 |
 | 不覆盖 | `Flint.Cli`（命令行行为见 [USAGE.md](./USAGE.md)）、`Flint.ThemeMigrator`（见 `theme-migrator/`）、`Flint.DevTools`（内部工具） |
