@@ -120,6 +120,6 @@
 | 零警告、分析器级别、单 TFM、CPM | `Directory.Build.props`、`Directory.Packages.props`、FLINT-G3/G4 |
 | Core 依赖方向、接口命名、反射、占位符、异常纪律 | FLINT-G1/G2/G5/G6/G7/G8/G9/G10/G11/G12/G18 |
 | Console、时间注入、sync-over-async 棘轮 | FLINT-G13/G14/G17 |
-| 文档登记、API 版本一致 | FLINT-G19/G20 |
+| 文档登记、API 版本一致、载体存在 | FLINT-G19/G20/G21 |
 | Fluid/Scriban 隔离、FluidRegister 清单 | `EngineIsolationTests`、`FluidRegisterConsistencyTests` |
 | 性能阈值 | `scripts/perf-baseline.json` + DevTools `perf` 门禁 |

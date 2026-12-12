@@ -1,4 +1,4 @@
-// gate-check：Flint 门禁扫描 FLINT-G1..G20（.ai/scripts/gate-check.sh 的 C# 移植）
+// gate-check：Flint 门禁扫描 FLINT-G1..G21（.ai/scripts/gate-check.sh 的 C# 移植）
 // 定位不变：TreatWarningsAsErrors=true 意味着"编译器即门禁"，G 表只覆盖编译器构不着的形态。
 // 棘轮基线 2026-09-04 实测，只许下调（下调必须附实测证据）。
 
@@ -38,7 +38,7 @@ internal static class GateCheckCommand
     internal static Command Build()
     {
         var allowDirty = new Option<bool>("--allow-dirty") { Description = "跳过 G15 工作树脏检查" };
-        var cmd = new Command("gate-check", "Flint 门禁扫描（FLINT-G1..G20）");
+        var cmd = new Command("gate-check", "Flint 门禁扫描（FLINT-G1..G21）");
         cmd.Options.Add(allowDirty);
 
         cmd.SetAction(parseResult => Run(parseResult.GetValue(allowDirty)));
@@ -54,7 +54,7 @@ internal static class GateCheckCommand
         var tests = Path.Combine(rootDir, "tests");
         var reporter = new Reporter();
 
-        Console.WriteLine("═══════ Flint 门禁扫描（FLINT-G1..G20）═══════");
+        Console.WriteLine("═══════ Flint 门禁扫描（FLINT-G1..G21）═══════");
         Console.WriteLine($"时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         Console.WriteLine("规范：Directory.Build.props + Directory.Packages.props + lessons.md");
         Console.WriteLine($"代码根：{rootDir}\n");
@@ -389,6 +389,64 @@ internal static class GateCheckCommand
             }
 
             reporter.CheckZero("FLINT-G20", "文档适用版本与 <Version> 一致", g20);
+        }
+
+        // G21：CONVENTIONS §13 声明的门禁/测试/文件必须真实存在
+        if (!File.Exists(conventionsFile))
+        {
+            reporter.Skip("FLINT-G21", "CONVENTIONS 不存在，跳过载体存在性检查");
+        }
+        else
+        {
+            var g21 = 0;
+            var conventionsText = Io.ReadAllText(conventionsFile);
+            var carrierStart = conventionsText.IndexOf("## 13.", StringComparison.Ordinal);
+            if (carrierStart >= 0)
+            {
+                var carrierSection = conventionsText[carrierStart..];
+                var gateSource = Io.ReadAllText(Path.Combine(src, "Flint.AiGate", "GateCheckCommand.cs"));
+                foreach (Match m in Regex.Matches(carrierSection, @"`([^`]+)`"))
+                {
+                    var token = m.Groups[1].Value.Trim();
+                    var parts = token.StartsWith("FLINT-G", StringComparison.Ordinal)
+                        ? token.Split('/', StringSplitOptions.RemoveEmptyEntries)
+                        : [token];
+                    foreach (var raw in parts)
+                    {
+                        var part = raw.Trim();
+                        if (token.StartsWith("FLINT-G", StringComparison.Ordinal))
+                        {
+                            if (!gateSource.Contains(token, StringComparison.Ordinal))
+                            {
+                                Console.WriteLine($"  声明的门禁不存在：{token}");
+                                g21++;
+                            }
+                        }
+                        else if (token.StartsWith("docs/", StringComparison.Ordinal)
+                                 || token.StartsWith("scripts/", StringComparison.Ordinal)
+                                 || token.EndsWith(".props", StringComparison.Ordinal)
+                                 || token.EndsWith(".json", StringComparison.Ordinal))
+                        {
+                            if (!File.Exists(Path.Combine(rootDir, token)))
+                            {
+                                Console.WriteLine($"  声明的载体文件不存在：{token}");
+                                g21++;
+                            }
+                        }
+                        else if (Regex.IsMatch(token, @"^[A-Z][A-Za-z0-9]*Tests$"))
+                        {
+                            var found = Directory.EnumerateFiles(tests, token + ".cs", SearchOption.AllDirectories).Any();
+                            if (!found)
+                            {
+                                Console.WriteLine($"  声明的测试不存在：{token}");
+                                g21++;
+                            }
+                        }
+                    }
+                }
+            }
+
+            reporter.CheckZero("FLINT-G21", "CONVENTIONS 载体存在性（声明的门禁/测试/文件真实存在）", g21);
         }
 
         // ── 汇总 ──
