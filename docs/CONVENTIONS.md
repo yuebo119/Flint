@@ -81,6 +81,8 @@
 | `docs/FLUID-MIGRATION-PLAN.md` | Fluid 主力化迁移记录（已实施，保留历史引用） |
 | `demo-sites/README.md` | 演示站与主题矩阵工作流 |
 
+未在消融中打开但保留的参考文档：`api-reference.md`（生成物）、`perf-budgets.md`（性能契约）、`FLINT-VS-HUGO.md`（已知差异）、`FLUID-MIGRATION-PLAN.md`（47 处代码注释锚点）。它们不作为代理常驻入口；删除会破坏用户参考或代码引用。
+
 ## 10. Git
 
 - 提交格式 `类型：中文描述`。类型取 `新功能`、`修复`、`优化`、`重构`、`文档`、`测试`、`构建`、`CI`、`发布`、`基准`、`环境`。
@@ -110,3 +112,14 @@
 | Markdown 相对链接存在性 | FLINT-G23 |
 | Fluid/Scriban 隔离、FluidRegister 清单 | `EngineIsolationTests`、`FluidRegisterConsistencyTests` |
 | 性能阈值 | `scripts/perf-baseline.json` + DevTools `perf` 门禁 |
+
+## 14. 未机械化项（2026-12-12 审计裁决）
+
+| 项 | 不机械化的原因 | 触发条件 |
+| --- | --- | --- |
+| CA2007 `ConfigureAwait(false)` 存量 | 384 处，一次性改动风险大于收益 | 新代码必须加；触碰相关文件时顺手补 |
+| CS1591 公共 API XML 注释 | 248 处缺注释，开启会直接红 | 新增公共 API 必写 `<summary>`；全量治理单独立项 |
+| CancellationToken 不静默丢弃 | CA2016 守转发，丢弃语义无静态判据 | 出现丢弃缺陷时转回归测试 |
+| Hugo 三层验证、21 主题矩阵 | 需 Hugo 二进制、浏览器与主题池，CI 成本高 | 兼容改动人工跑；发布前必跑 |
+| 行为文档语义同步 | 无通用检查 | G19/G20/G21/G23 覆盖结构，语义靠评审 |
+| FluidRegister 全部模板可见类型 | 可见边界需运行期探针 | 出现 FLUID001 告警时补测试 |
