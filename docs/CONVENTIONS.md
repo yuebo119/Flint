@@ -63,7 +63,7 @@
 - 文档职责见下表。新增文档必须登记；FLINT-G19 检查 `docs/*.md` 与登记表双向一致。
 - `docs/api-reference.md` 由 `scripts/api-extract.cs` 从 `src/Flint.Core` 生成，不手改。public API 变更后运行：
   `dotnet run --file scripts/api-extract.cs -- src/Flint.Core --out docs/api-reference.md --index tmp/type-index.md`
-  并把 `tmp/type-index.md` 替换进 `docs/API.md` 附录 A。
+  类型索引以 `api-reference.md` 为准，`docs/API.md` 不再维护副本。
 - `docs/API.md` 的适用版本必须等于 `Directory.Build.props` 的 `<Version>`；FLINT-G20 守此一致性。
 - 行为变更同批更新 `docs/USAGE.md` 或 `docs/API.md`；Hugo 差异同批更新矩阵状态。修不了的已知问题写进对应文档的已知事项，禁止口头流传。
 
