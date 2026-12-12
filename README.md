@@ -314,9 +314,8 @@ posts 生效，`layouts/blog/` 按 front matter `type` 路由：
 i18n 用 `i18n/<lang>.toml`，`{{ i18n "key" }}` 取翻译，缺键返回空串。
 
 > 更完整的用法细节见 [docs/USAGE.md](docs/USAGE.md)；API 面见
-> [docs/API.md](docs/API.md)；性能优化记录见
-> [docs/PERFORMANCE-OPTIMIZATION.md](docs/PERFORMANCE-OPTIMIZATION.md)；
-> 主题兼容方案见 [docs/THEME-COMPAT-PLAN.md](docs/THEME-COMPAT-PLAN.md)。
+> [docs/API.md](docs/API.md)；Hugo 兼容差异见
+> [docs/HUGO-COMPAT-MATRIX.md](docs/HUGO-COMPAT-MATRIX.md)。
 
 ---
 
@@ -438,7 +437,7 @@ Markdown 解析 229k 文件/秒 · 模板渲染 Scriban 54k / Fluid 175k 页/秒
   当时为 0.51x，2026-10 至 11 月窗口），两窗各自同窗交错测量；当前基准见
   上文性能表（0.59x，Hugo 0.172）。
 
-优化清单与量具见 `docs/PERFORMANCE-OPTIMIZATION.md` 与
+性能历史与量具见 `benchmarks/REPORT.md`、`benchmarks/SUMMARY.md` 与
 `.ai/perf-ledger.md`。
 
 ---
@@ -542,6 +541,8 @@ Dart Sass，装好 sass 或设 `FLINT_SASS` 指向可执行文件。
 | **xunit.v3 4.0.2 / FsCheck 3.6.0 / BenchmarkDotNet** | 测试与基准（测试侧依赖，不入产品）                                        |
 
 ### 测试与基准
+
+工程规范与提交前检查见 [docs/CONVENTIONS.md](docs/CONVENTIONS.md)。
 
 ```bash
 # 测试（五套件，根因定位与回归防护）

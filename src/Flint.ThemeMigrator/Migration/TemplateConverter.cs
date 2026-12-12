@@ -551,7 +551,7 @@ internal sealed partial class TemplateConverter(
                 //  而 page/site 全局可见），而多个主题的子模板块体引用了顶层变量
                 //（narrow 的 archives.html、github-style 的 list.html 实测回归）。
                 // 代价：块体求值早于 baseof 外层副作用（FixIt 的 init 链写 site.store
-                // 晚于块体读取）——该差异记录在 docs/THEME-MIGRATOR-PLAN.md 第三十二节
+                // 晚于块体读取）——该差异记录在 git 历史中的迁移施工日志（2026-09）
                 return Wrap("capture blk_" + SanitizeIdent(name), trimL, trimR);
             }
 

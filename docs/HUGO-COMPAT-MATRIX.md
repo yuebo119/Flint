@@ -6,8 +6,7 @@
 >
 > 证据基准：**Hugo v0.166.0 extended**（工作区 `../tools/hugo-bin/hugo.exe`）+ Scriban 7.4.0。
 > 文中"实测"均指探针脚本的真实输出，脚本形态见文末「探针方法」。
-> 与 `theme-migrator/THEME-MIGRATOR-PLAN.md` 的关系：那份是**逐轮施工日志**（按批次记录做了什么），
-> 本文是**按差异类别组织的常驻清单**（现状 + 证据 + 回归位置）。
+> 本文是**按差异类别组织的常驻清单**（现状 + 证据 + 回归位置），逐轮施工日志在 git 历史中。
 
 ## 一、类别总览
 
@@ -670,7 +669,7 @@ stack（`widgets` 表数组）。结果：even **首次全绿**（22/22 页、�
 41.1 → 23.4 实测）。另修转换器的一个边角：nil-safe 路径长度 ≤2 时
 `IndexOf("?.", 2)` 越界（资产动作里的退化形态触发）。
 验证：narrow 的 theme-init 渲染出 `colorScheme || 'shadcn'`（与 Hugo 一致）、
-页面 0 副作用；全矩阵 21/21 满对称；全量 1055+102 测试通过。
+页面 0 副作用；全矩阵 21/21 满对称；全量测试通过。
 
 **四十一、资产内 Go 模板动作不执行（有意差异 · S3 否决记录）**。经
 `resources.ExecuteAsTemplate` 执行的资产（narrow 的 theme-init.js、hugo-book
@@ -985,3 +984,14 @@ narrow 的 `assets/js/main.js` 以 ES module 组织（`import`/`export`），`js
 当函数名），产出 `page.page_inner.resources.get` → null object 崩溃。Flint 的
 render hook 在解析期执行、无页面上下文，`.PageInner` 恒不可达——根切到全局
 `resources` 命名空间（与模板自带的 `or … (resources.Get …)` 回落同语义）。
+
+## 已知查找维度缺口（2026-09 主题兼容第三轮遗留）
+
+以下维度尚未进入查找链，由主题兼容计划转存，避免历史文档删除后丢失：
+
+| 项 | Hugo 行为 | Flint 现状 |
+|---|---|---|
+| A4 语言变体后缀 | `single.en.html` 优先于 `single.html` | `TemplateLookup` 无 language 维度 |
+| A9 render hook 页面路径层级 | `layouts/{pagepath}/_markup/render-link.html`，越近越优先 | 只查站点与主题两处 `_markup/` |
+| A10 `_default/_markup/` 旧路径 | 旧主题放在 `layouts/_default/_markup/` | 只查 `layouts/_markup/` |
+| A11 短码查找链 | `{name}.{lang}.{format}.{suffix}`、子目录、页面路径 | 只按 `<name>.html` 单形态加载 |
