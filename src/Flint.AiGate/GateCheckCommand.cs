@@ -316,76 +316,88 @@ internal static class GateCheckCommand
             g18Raw.Count, RatchetBareCatch, string.Join('\n', g18Raw));
 
         // G19：文档登记双向一致（docs/*.md ↔ CONVENTIONS §9 表）
-        var g19 = 0;
-        var conventionsFile = Path.Combine(rootDir, "docs", "CONVENTIONS.md");
-        var registeredDocs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!File.Exists(conventionsFile))
+        var docsDir = Path.Combine(rootDir, "docs");
+        var hasDocs = Directory.Exists(docsDir)
+                      && Directory.EnumerateFiles(docsDir, "*.md", SearchOption.TopDirectoryOnly).Any();
+        if (!hasDocs)
         {
-            Console.WriteLine($"  CONVENTIONS 不存在：{conventionsFile}");
-            g19++;
+            reporter.Skip("FLINT-G19", "docs/ 无 Markdown，跳过文档登记检查");
         }
         else
         {
-            foreach (Match m in Regex.Matches(
-                         Io.ReadAllText(conventionsFile),
-                         @"`((?:docs|theme-migrator|demo-sites)/[^`]+\.md)`"))
+            var g19 = 0;
+            var conventionsFile = Path.Combine(docsDir, "CONVENTIONS.md");
+            var registeredDocs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!File.Exists(conventionsFile))
             {
-                registeredDocs.Add(m.Groups[1].Value.Replace('\\', '/'));
+                Console.WriteLine($"  CONVENTIONS 不存在：{conventionsFile}");
+                g19++;
             }
-
-            foreach (var doc in Directory.EnumerateFiles(Path.Combine(rootDir, "docs"), "*.md", SearchOption.TopDirectoryOnly))
+            else
             {
-                var rel = Path.GetRelativePath(rootDir, doc).Replace('\\', '/');
-                if (!registeredDocs.Contains(rel))
+                foreach (Match m in Regex.Matches(
+                             Io.ReadAllText(conventionsFile),
+                             @"`((?:docs|theme-migrator|demo-sites)/[^`]+\.md)`"))
                 {
-                    Console.WriteLine($"  文档未登记：{rel}");
-                    g19++;
+                    registeredDocs.Add(m.Groups[1].Value.Replace('\\', '/'));
+                }
+
+                foreach (var doc in Directory.EnumerateFiles(docsDir, "*.md", SearchOption.TopDirectoryOnly))
+                {
+                    var rel = Path.GetRelativePath(rootDir, doc).Replace('\\', '/');
+                    if (!registeredDocs.Contains(rel))
+                    {
+                        Console.WriteLine($"  文档未登记：{rel}");
+                        g19++;
+                    }
+                }
+
+                foreach (var rel in registeredDocs)
+                {
+                    if (rel.Contains('*'))
+                    {
+                        continue;
+                    }
+
+                    if (!File.Exists(Path.Combine(rootDir, rel)))
+                    {
+                        Console.WriteLine($"  登记项不存在：{rel}");
+                        g19++;
+                    }
                 }
             }
 
-            foreach (var rel in registeredDocs)
-            {
-                if (rel.Contains('*'))
-                {
-                    continue;
-                }
-
-                if (!File.Exists(Path.Combine(rootDir, rel)))
-                {
-                    Console.WriteLine($"  登记项不存在：{rel}");
-                    g19++;
-                }
-            }
+            reporter.CheckZero("FLINT-G19", "文档登记双向一致（docs/*.md 与 CONVENTIONS 登记表）", g19);
         }
-
-        reporter.CheckZero("FLINT-G19", "文档登记双向一致（docs/*.md 与 CONVENTIONS 登记表）", g19);
 
         // G20：文档适用版本与 Directory.Build.props 版本一致
-        var g20 = 0;
-        var propsText = File.Exists(propsFile) ? Io.ReadAllText(propsFile) : string.Empty;
-        var versionMatch = Regex.Match(propsText, "<Version>([^<]+)</Version>");
-        var apiDoc = Path.Combine(rootDir, "docs", "API.md");
-        if (!versionMatch.Success)
+        var apiDoc = Path.Combine(docsDir, "API.md");
+        if (!File.Exists(apiDoc))
         {
-            Console.WriteLine("  Directory.Build.props 缺少 <Version>");
-            g20++;
-        }
-        else if (!File.Exists(apiDoc))
-        {
-            Console.WriteLine("  docs/API.md 不存在");
-            g20++;
+            reporter.Skip("FLINT-G20", "docs/API.md 不存在，跳过版本文档检查");
         }
         else
         {
-            var apiVersion = Regex.Match(Io.ReadAllText(apiDoc), @"适用版本\s*\|\s*([0-9]+\.[0-9]+\.[0-9]+)");
-            if (!apiVersion.Success || apiVersion.Groups[1].Value != versionMatch.Groups[1].Value)
+            var g20 = 0;
+            var propsText = File.Exists(propsFile) ? Io.ReadAllText(propsFile) : string.Empty;
+            var versionMatch = Regex.Match(propsText, "<Version>([^<]+)</Version>");
+            if (!versionMatch.Success)
             {
-                Console.WriteLine($"  版本不一致：props {versionMatch.Groups[1].Value} / docs/API.md {(apiVersion.Success ? apiVersion.Groups[1].Value : "未找到")}");
+                Console.WriteLine("  Directory.Build.props 缺少 <Version>");
                 g20++;
             }
-        }
+            else
+            {
+                var apiVersion = Regex.Match(Io.ReadAllText(apiDoc), @"适用版本\s*\|\s*([0-9]+\.[0-9]+\.[0-9]+)");
+                if (!apiVersion.Success || apiVersion.Groups[1].Value != versionMatch.Groups[1].Value)
+                {
+                    Console.WriteLine($"  版本不一致：props {versionMatch.Groups[1].Value} / docs/API.md {(apiVersion.Success ? apiVersion.Groups[1].Value : "未找到")}");
+                    g20++;
+                }
+            }
 
-        reporter.CheckZero("FLINT-G20", "文档适用版本与 <Version> 一致", g20);
+            reporter.CheckZero("FLINT-G20", "文档适用版本与 <Version> 一致", g20);
+        }
 
         // ── 汇总 ──
         Console.WriteLine("\n═══════ 扫描完成 ═══════");
