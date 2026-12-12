@@ -571,6 +571,8 @@ site. Migrating Hugo themes goes through the Scriban compatibility layer
 
 ### Tests and Benchmarks
 
+Engineering conventions and pre-commit checks: [docs/CONVENTIONS.md](docs/CONVENTIONS.md).
+
 ```bash
 # Tests (five suites)
 dotnet run --project tests/Flint.Core.Tests -c Release          # Core (unit + property)

@@ -542,6 +542,8 @@ Dart Sass，装好 sass 或设 `FLINT_SASS` 指向可执行文件。
 
 ### 测试与基准
 
+工程规范与提交前检查见 [docs/CONVENTIONS.md](docs/CONVENTIONS.md)。
+
 ```bash
 # 测试（五套件，根因定位与回归防护）
 dotnet run --project tests/Flint.Core.Tests -c Release          # 核心（单测+属性测试）
