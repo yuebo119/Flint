@@ -1,4 +1,4 @@
-// gate-check：Flint 门禁扫描 FLINT-G1..G21（.ai/scripts/gate-check.sh 的 C# 移植）
+// gate-check：Flint 门禁扫描 FLINT-G1..G22（.ai/scripts/gate-check.sh 的 C# 移植）
 // 定位不变：TreatWarningsAsErrors=true 意味着"编译器即门禁"，G 表只覆盖编译器构不着的形态。
 // 棘轮基线 2026-09-04 实测，只许下调（下调必须附实测证据）。
 
@@ -38,7 +38,7 @@ internal static class GateCheckCommand
     internal static Command Build()
     {
         var allowDirty = new Option<bool>("--allow-dirty") { Description = "跳过 G15 工作树脏检查" };
-        var cmd = new Command("gate-check", "Flint 门禁扫描（FLINT-G1..G21）");
+        var cmd = new Command("gate-check", "Flint 门禁扫描（FLINT-G1..G22）");
         cmd.Options.Add(allowDirty);
 
         cmd.SetAction(parseResult => Run(parseResult.GetValue(allowDirty)));
@@ -54,7 +54,7 @@ internal static class GateCheckCommand
         var tests = Path.Combine(rootDir, "tests");
         var reporter = new Reporter();
 
-        Console.WriteLine("═══════ Flint 门禁扫描（FLINT-G1..G21）═══════");
+        Console.WriteLine("═══════ Flint 门禁扫描（FLINT-G1..G22）═══════");
         Console.WriteLine($"时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         Console.WriteLine("规范：Directory.Build.props + Directory.Packages.props + lessons.md");
         Console.WriteLine($"代码根：{rootDir}\n");
@@ -448,6 +448,29 @@ internal static class GateCheckCommand
 
             reporter.CheckZero("FLINT-G21", "CONVENTIONS 载体存在性（声明的门禁/测试/文件真实存在）", g21);
         }
+
+        // G22：文档不写易漂移的测试总数（历史 1120/1302/1668 三处失真）
+        var g22 = 0;
+        var countPattern = new Regex(@"\d{3,}\s*个?\s*测试|测试数基线|Total:\s*\d{3,}");
+        var countFiles = new List<string>();
+        if (hasDocs)
+        {
+            countFiles.AddRange(Directory.EnumerateFiles(docsDir, "*.md", SearchOption.AllDirectories));
+        }
+
+        countFiles.Add(Path.Combine(rootDir, "AGENTS.md"));
+        countFiles.Add(Path.Combine(rootDir, "perf-budgets.md"));
+        foreach (var file in countFiles.Where(File.Exists))
+        {
+            var rel = Path.GetRelativePath(rootDir, file).Replace('\\', '/');
+            foreach (Match m in countPattern.Matches(Io.ReadAllText(file)))
+            {
+                Console.WriteLine($"  易漂移测试总数：{rel}: {m.Value}");
+                g22++;
+            }
+        }
+
+        reporter.CheckZero("FLINT-G22", "文档禁写易漂移的测试总数", g22);
 
         // ── 汇总 ──
         Console.WriteLine("\n═══════ 扫描完成 ═══════");

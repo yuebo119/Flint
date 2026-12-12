@@ -669,7 +669,7 @@ stack（`widgets` 表数组）。结果：even **首次全绿**（22/22 页、�
 41.1 → 23.4 实测）。另修转换器的一个边角：nil-safe 路径长度 ≤2 时
 `IndexOf("?.", 2)` 越界（资产动作里的退化形态触发）。
 验证：narrow 的 theme-init 渲染出 `colorScheme || 'shadcn'`（与 Hugo 一致）、
-页面 0 副作用；全矩阵 21/21 满对称；全量 1055+102 测试通过。
+页面 0 副作用；全矩阵 21/21 满对称；全量测试通过。
 
 **四十一、资产内 Go 模板动作不执行（有意差异 · S3 否决记录）**。经
 `resources.ExecuteAsTemplate` 执行的资产（narrow 的 theme-init.js、hugo-book
