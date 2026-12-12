@@ -691,7 +691,7 @@ public sealed class DetailsShortcode : ShortcodeProcessorBase
 /// 需要完整的 QR 编码（RS 纠错）+ PNG 输出链路，Flint 目前没有图像生成能力。
 /// 这里**不静默产出空串**，而是在页面里留下带原因的注释：既不阻断构建
 /// （未注册会让整篇内容 PARSE001 失败），也让缺失在产出里可见、可检索。
-/// 已知限制已记入 docs/THEME-MIGRATOR-PLAN.md 第二十七节
+/// 已知限制：Flint 目前没有 QR 编码与 PNG 输出链路，完整实现前保持此降级。
 /// </remarks>
 public sealed class QrShortcode : ShortcodeProcessorBase
 {

@@ -328,10 +328,8 @@ across the whole chain; i18n via `i18n/<lang>.toml`, `{{ i18n "key" }}`
 fetches translations, missing keys return an empty string.
 
 > Fuller usage details in [docs/USAGE.md](docs/USAGE.md); the API surface in
-> [docs/API.md](docs/API.md); performance optimization notes in
-> [docs/PERFORMANCE-OPTIMIZATION.md](docs/PERFORMANCE-OPTIMIZATION.md);
-> the theme compatibility plan in
-> [docs/THEME-COMPAT-PLAN.md](docs/THEME-COMPAT-PLAN.md).
+> [docs/API.md](docs/API.md); Hugo compatibility differences in
+> [docs/HUGO-COMPAT-MATRIX.md](docs/HUGO-COMPAT-MATRIX.md).
 
 ---
 
@@ -456,8 +454,8 @@ integration suite (1667 tests, run in full by nightly).
   ratio from its own same-window interleaved run; the current baseline is in
   the performance table above (0.59x against Hugo 0.172).
 
-Optimization ledger and tooling: `docs/PERFORMANCE-OPTIMIZATION.md` and
-`.ai/perf-ledger.md`.
+Performance history and tooling: `benchmarks/REPORT.md`,
+`benchmarks/SUMMARY.md`, and `.ai/perf-ledger.md`.
 
 ---
 
@@ -572,6 +570,8 @@ site. Migrating Hugo themes goes through the Scriban compatibility layer
 | **xunit.v3 4.0.2 / FsCheck 3.6.0 / BenchmarkDotNet** | Testing and benchmarking (test-side only; not in the product) |
 
 ### Tests and Benchmarks
+
+Engineering conventions and pre-commit checks: [docs/CONVENTIONS.md](docs/CONVENTIONS.md).
 
 ```bash
 # Tests (five suites)

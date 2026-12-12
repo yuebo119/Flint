@@ -10,7 +10,6 @@ theme-migrator/
 ├── clone-themes.sh          # 上游 Hugo 主题抓取（GitHub topic:hugo-theme，浅克隆）
 ├── clone-candidates.sh      # 候选池补充抓取（awesome-hugo-themes / star 排序前列）
 ├── verify-themes.sh         # 候选主题 Hugo 侧三条件验证（exit=0 + 有页数 + 最小页 >200B）
-├── THEME-MIGRATOR-PLAN.md   # 逐轮施工日志（历史记录，内部路径按当时布局记载）
 ├── themes/                  # [gitignore] 主题工作池（21 个矩阵主题 + 扩展）
 └── candidates/              # [gitignore] 候选主题池（未入矩阵的备选，独立于 themes/）
 ```
@@ -30,7 +29,7 @@ candidates/（候选池）── verify-themes.sh（三条件验证）+ 人工�
 
 - **一次性批量转换**（离线、深度迁移）：`../src/Flint.ThemeMigrator`（C#，AST 级，
   2026-09-26 起替代原 Python 版 gotmpl2scriban.py）——转换器知识库与
-  能力映射见 `../docs/THEME-COMPAT-PLAN.md`
+  能力映射见 `../src/Flint.ThemeMigrator/Conversion/MigrationMap.cs`
 - **建站时逐站转换**（每次 `demo-sites.sh` 重建执行）：`src/Flint.ThemeMigrator`
 
 ## 缓存再生成
@@ -39,4 +38,4 @@ candidates/（候选池）── verify-themes.sh（三条件验证）+ 人工�
 
 1. `bash theme-migrator/clone-themes.sh` 重抓上游主题
 2. 矩阵/建站流程按需消费；主题池的遴选标准与历史见
-   `THEME-MIGRATOR-PLAN.md` 与 `../docs/HUGO-COMPAT-MATRIX.md`
+   git 历史中的迁移施工日志与 `../docs/HUGO-COMPAT-MATRIX.md`

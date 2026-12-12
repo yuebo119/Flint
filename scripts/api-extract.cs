@@ -1,5 +1,5 @@
 // 从源码提取 public API 表面，输出完整成员参考与类型索引供 docs/ 使用。
-// 用法：dotnet run --file scripts/api-extract.cs -- src/Flint.Core [--out docs/api-reference.md] [--index tmp/type-index.md]
+// 用法：dotnet run --file scripts/api-extract.cs -- src/Flint.Core [--out docs/api-reference.md] [--index tmp/type-index.md] [--check]
 #:package Microsoft.CodeAnalysis.CSharp@5.12.0
 #:property PublishAot=false
 #:property ManagePackageVersionsCentrally=false
@@ -19,6 +19,7 @@ if (argsList.Count == 0)
 }
 
 var root = Path.GetFullPath(argsList[0]);
+var checkOnly = argsList.Contains("--check");
 var outPath = "docs/api-reference.md";
 var outIndex = argsList.IndexOf("--out");
 if (outIndex >= 0 && outIndex + 1 < argsList.Count)
@@ -143,8 +144,30 @@ foreach (var (ns, types) in byNamespace)
     }
 }
 
+var rendered = sb.ToString();
+if (checkOnly)
+{
+    if (!File.Exists(outPath))
+    {
+        Console.Error.WriteLine($"检查失败：{outPath} 不存在");
+        return 1;
+    }
+
+    static string Normalize(string text) =>
+        Regex.Replace(text, @"生成时间：\d{4}-\d{2}-\d{2}", "生成时间：DATE");
+
+    if (!string.Equals(Normalize(File.ReadAllText(outPath)), Normalize(rendered), StringComparison.Ordinal))
+    {
+        Console.Error.WriteLine($"检查失败：{outPath} 与源码不一致，请重新生成");
+        return 1;
+    }
+
+    Console.Error.WriteLine($"检查通过：{outPath} 与源码一致");
+    return 0;
+}
+
 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath))!);
-File.WriteAllText(outPath, sb.ToString());
+File.WriteAllText(outPath, rendered);
 Console.Error.WriteLine($"已写出 {outPath}：{typeCount} 类型 / {memberCount} 成员");
 
 // 类型索引：类型 / 种类 / 命名空间 / 成员数 / 一句话说明（供 docs/API.md 引用）

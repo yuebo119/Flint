@@ -1,4 +1,4 @@
-// gate-check：Flint 门禁扫描 FLINT-G1..G18（.ai/scripts/gate-check.sh 的 C# 移植）
+// gate-check：Flint 门禁扫描 FLINT-G1..G23（.ai/scripts/gate-check.sh 的 C# 移植）
 // 定位不变：TreatWarningsAsErrors=true 意味着"编译器即门禁"，G 表只覆盖编译器构不着的形态。
 // 棘轮基线 2026-09-04 实测，只许下调（下调必须附实测证据）。
 
@@ -38,7 +38,7 @@ internal static class GateCheckCommand
     internal static Command Build()
     {
         var allowDirty = new Option<bool>("--allow-dirty") { Description = "跳过 G15 工作树脏检查" };
-        var cmd = new Command("gate-check", "Flint 门禁扫描（FLINT-G1..G18）");
+        var cmd = new Command("gate-check", "Flint 门禁扫描（FLINT-G1..G23）");
         cmd.Options.Add(allowDirty);
 
         cmd.SetAction(parseResult => Run(parseResult.GetValue(allowDirty)));
@@ -54,7 +54,7 @@ internal static class GateCheckCommand
         var tests = Path.Combine(rootDir, "tests");
         var reporter = new Reporter();
 
-        Console.WriteLine("═══════ Flint 门禁扫描（FLINT-G1..G18）═══════");
+        Console.WriteLine("═══════ Flint 门禁扫描（FLINT-G1..G23）═══════");
         Console.WriteLine($"时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         Console.WriteLine("规范：Directory.Build.props + Directory.Packages.props + lessons.md");
         Console.WriteLine($"代码根：{rootDir}\n");
@@ -314,6 +314,211 @@ internal static class GateCheckCommand
             .ToList();
         reporter.CheckRatchet("FLINT-G18", "裸 catch(Exception) 棘轮",
             g18Raw.Count, RatchetBareCatch, string.Join('\n', g18Raw));
+
+        // G19：文档登记双向一致（docs/*.md ↔ CONVENTIONS §9 表）
+        var docsDir = Path.Combine(rootDir, "docs");
+        var conventionsFile = Path.Combine(docsDir, "CONVENTIONS.md");
+        var hasDocs = Directory.Exists(docsDir)
+                      && Directory.EnumerateFiles(docsDir, "*.md", SearchOption.TopDirectoryOnly).Any();
+        if (!hasDocs || !File.Exists(conventionsFile))
+        {
+            reporter.Skip("FLINT-G19", "docs/ 或 CONVENTIONS 不存在，跳过文档登记检查");
+        }
+        else
+        {
+            var g19 = 0;
+            var registeredDocs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Match m in Regex.Matches(
+                         Io.ReadAllText(conventionsFile),
+                         @"`((?:docs|theme-migrator|demo-sites)/[^`]+\.md)`"))
+            {
+                registeredDocs.Add(m.Groups[1].Value.Replace('\\', '/'));
+            }
+
+            foreach (var doc in Directory.EnumerateFiles(docsDir, "*.md", SearchOption.TopDirectoryOnly))
+            {
+                var rel = Path.GetRelativePath(rootDir, doc).Replace('\\', '/');
+                if (!registeredDocs.Contains(rel))
+                {
+                    Console.WriteLine($"  文档未登记：{rel}");
+                    g19++;
+                }
+            }
+
+            foreach (var rel in registeredDocs)
+            {
+                if (rel.Contains('*'))
+                {
+                    continue;
+                }
+
+                if (!File.Exists(Path.Combine(rootDir, rel)))
+                {
+                    Console.WriteLine($"  登记项不存在：{rel}");
+                    g19++;
+                }
+            }
+
+            reporter.CheckZero("FLINT-G19", "文档登记双向一致（docs/*.md 与 CONVENTIONS 登记表）", g19);
+        }
+
+        // G20：文档适用版本与 Directory.Build.props 版本一致
+        var apiDoc = Path.Combine(docsDir, "API.md");
+        if (!File.Exists(apiDoc))
+        {
+            reporter.Skip("FLINT-G20", "docs/API.md 不存在，跳过版本文档检查");
+        }
+        else
+        {
+            var g20 = 0;
+            var propsText = File.Exists(propsFile) ? Io.ReadAllText(propsFile) : string.Empty;
+            var versionMatch = Regex.Match(propsText, "<Version>([^<]+)</Version>");
+            if (!versionMatch.Success)
+            {
+                Console.WriteLine("  Directory.Build.props 缺少 <Version>");
+                g20++;
+            }
+            else
+            {
+                var apiVersion = Regex.Match(Io.ReadAllText(apiDoc), @"适用版本\s*\|\s*([0-9]+\.[0-9]+\.[0-9]+)");
+                if (!apiVersion.Success || apiVersion.Groups[1].Value != versionMatch.Groups[1].Value)
+                {
+                    Console.WriteLine($"  版本不一致：props {versionMatch.Groups[1].Value} / docs/API.md {(apiVersion.Success ? apiVersion.Groups[1].Value : "未找到")}");
+                    g20++;
+                }
+            }
+
+            reporter.CheckZero("FLINT-G20", "文档适用版本与 <Version> 一致", g20);
+        }
+
+        // G21：CONVENTIONS §13 声明的门禁/测试/文件必须真实存在
+        if (!File.Exists(conventionsFile))
+        {
+            reporter.Skip("FLINT-G21", "CONVENTIONS 不存在，跳过载体存在性检查");
+        }
+        else
+        {
+            var g21 = 0;
+            var conventionsText = Io.ReadAllText(conventionsFile);
+            var carrierStart = conventionsText.IndexOf("## 13.", StringComparison.Ordinal);
+            if (carrierStart >= 0)
+            {
+                var carrierSection = conventionsText[carrierStart..];
+                var gateSource = Io.ReadAllText(Path.Combine(src, "Flint.AiGate", "GateCheckCommand.cs"));
+                foreach (Match m in Regex.Matches(carrierSection, @"`([^`]+)`"))
+                {
+                    var token = m.Groups[1].Value.Trim();
+                    var parts = token.StartsWith("FLINT-G", StringComparison.Ordinal)
+                        ? token.Split('/', StringSplitOptions.RemoveEmptyEntries)
+                        : [token];
+                    foreach (var raw in parts)
+                    {
+                        var part = raw.Trim();
+                        if (token.StartsWith("FLINT-G", StringComparison.Ordinal))
+                        {
+                            if (!gateSource.Contains(token, StringComparison.Ordinal))
+                            {
+                                Console.WriteLine($"  声明的门禁不存在：{token}");
+                                g21++;
+                            }
+                        }
+                        else if (token.StartsWith("docs/", StringComparison.Ordinal)
+                                 || token.StartsWith("scripts/", StringComparison.Ordinal)
+                                 || token.EndsWith(".props", StringComparison.Ordinal)
+                                 || token.EndsWith(".json", StringComparison.Ordinal))
+                        {
+                            if (!File.Exists(Path.Combine(rootDir, token)))
+                            {
+                                Console.WriteLine($"  声明的载体文件不存在：{token}");
+                                g21++;
+                            }
+                        }
+                        else if (Regex.IsMatch(token, @"^[A-Z][A-Za-z0-9]*Tests$"))
+                        {
+                            var found = Directory.EnumerateFiles(tests, token + ".cs", SearchOption.AllDirectories).Any();
+                            if (!found)
+                            {
+                                Console.WriteLine($"  声明的测试不存在：{token}");
+                                g21++;
+                            }
+                        }
+                    }
+                }
+            }
+
+            reporter.CheckZero("FLINT-G21", "CONVENTIONS 载体存在性（声明的门禁/测试/文件真实存在）", g21);
+        }
+
+        // G22：文档不写易漂移的测试总数（历史 1120/1302/1668 三处失真）
+        var g22 = 0;
+        var countPattern = new Regex(@"\d{3,}\s*个?\s*测试|测试数基线|Total:\s*\d{3,}");
+        var countFiles = new List<string>();
+        if (hasDocs)
+        {
+            countFiles.AddRange(Directory.EnumerateFiles(docsDir, "*.md", SearchOption.AllDirectories));
+        }
+
+        countFiles.Add(Path.Combine(rootDir, "AGENTS.md"));
+        countFiles.Add(Path.Combine(rootDir, "perf-budgets.md"));
+        foreach (var file in countFiles.Where(File.Exists))
+        {
+            var rel = Path.GetRelativePath(rootDir, file).Replace('\\', '/');
+            foreach (Match m in countPattern.Matches(Io.ReadAllText(file)))
+            {
+                Console.WriteLine($"  易漂移测试总数：{rel}: {m.Value}");
+                g22++;
+            }
+        }
+
+        reporter.CheckZero("FLINT-G22", "文档禁写易漂移的测试总数", g22);
+
+        // G23：Markdown 相对链接指向的文件/目录必须存在（已删文档残留引用）
+        var g23 = 0;
+        var linkFiles = new List<string>
+        {
+            Path.Combine(rootDir, "README.md"),
+            Path.Combine(rootDir, "README.en.md"),
+            Path.Combine(rootDir, "AGENTS.md"),
+            Path.Combine(rootDir, "perf-budgets.md"),
+        };
+        if (hasDocs)
+        {
+            linkFiles.AddRange(Directory.EnumerateFiles(docsDir, "*.md", SearchOption.AllDirectories));
+        }
+
+        var linkPattern = new Regex(@"\]\(([^)\s]+)");
+        foreach (var file in linkFiles.Where(File.Exists))
+        {
+            var rel = Path.GetRelativePath(rootDir, file).Replace('\\', '/');
+            foreach (Match m in linkPattern.Matches(Io.ReadAllText(file)))
+            {
+                var target = m.Groups[1].Value.Trim().Trim('<', '>');
+                if (target.Length == 0
+                    || target.StartsWith('#')
+                    || target.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                    || target.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                    || target.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)
+                    || target.StartsWith('/'))
+                {
+                    continue;
+                }
+
+                var hash = target.IndexOf('#');
+                if (hash >= 0)
+                {
+                    target = target[..hash];
+                }
+
+                var full = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, target));
+                if (!File.Exists(full) && !Directory.Exists(full))
+                {
+                    Console.WriteLine($"  断链：{rel} -> {target}");
+                    g23++;
+                }
+            }
+        }
+
+        reporter.CheckZero("FLINT-G23", "Markdown 相对链接存在性", g23);
 
         // ── 汇总 ──
         Console.WriteLine("\n═══════ 扫描完成 ═══════");
