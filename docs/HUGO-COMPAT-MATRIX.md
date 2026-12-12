@@ -984,3 +984,14 @@ narrow 的 `assets/js/main.js` 以 ES module 组织（`import`/`export`），`js
 当函数名），产出 `page.page_inner.resources.get` → null object 崩溃。Flint 的
 render hook 在解析期执行、无页面上下文，`.PageInner` 恒不可达——根切到全局
 `resources` 命名空间（与模板自带的 `or … (resources.Get …)` 回落同语义）。
+
+## 已知查找维度缺口（2026-09 主题兼容第三轮遗留）
+
+以下维度尚未进入查找链，由主题兼容计划转存，避免历史文档删除后丢失：
+
+| 项 | Hugo 行为 | Flint 现状 |
+|---|---|---|
+| A4 语言变体后缀 | `single.en.html` 优先于 `single.html` | `TemplateLookup` 无 language 维度 |
+| A9 render hook 页面路径层级 | `layouts/{pagepath}/_markup/render-link.html`，越近越优先 | 只查站点与主题两处 `_markup/` |
+| A10 `_default/_markup/` 旧路径 | 旧主题放在 `layouts/_default/_markup/` | 只查 `layouts/_markup/` |
+| A11 短码查找链 | `{name}.{lang}.{format}.{suffix}`、子目录、页面路径 | 只按 `<name>.html` 单形态加载 |
