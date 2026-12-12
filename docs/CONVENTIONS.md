@@ -78,22 +78,7 @@
 | `docs/LIQUID-GUIDE.md` | Liquid 技术指南 |
 | `docs/HUGO-COMPAT-MATRIX.md` | Hugo 兼容差异清单与回归位置 |
 | `docs/FLINT-VS-HUGO.md` | 已知差异登记册 |
-| `docs/HUGO-GAP-TASKS.md` | 差距任务清单（已关闭，历史） |
-| `docs/THEME-COMPAT-PLAN.md` | 主题适配进度 |
-| `docs/C-SHARP-MIGRATION-PLAN.md` | 非 C# 代码 C# 化整改（已完成） |
-| `docs/FLUID-MIGRATION-PLAN.md` | Fluid 主力化迁移（已实施） |
-| `docs/PERFORMANCE-OPTIMIZATION.md` | 性能优化历史记录 |
-| `docs/PERFORMANCE-PLAN.md` | R6 性能计划（历史） |
-| `docs/PERFORMANCE-TASKS-R7.md` | R7 任务清单（历史） |
-| `docs/OPTIMIZATION-PLAN-2026-12-09.md` | 52 项优化施工图（历史） |
-| `docs/OPTIMIZATION-IMPLEMENTATION-2026-12-10.md` | 52 项实施记录（历史） |
-| `docs/PAGE-TREE-DESIGN.md` | 页面树设计（已实施） |
-| `docs/LAZYPAGEOBJECT-DELEGATION-DESIGN.md` | 页面对象委托设计（已实施） |
-| `docs/IMGCS-REQUIREMENTS.md` | ImgCs 需求跟踪 |
-| `docs/NET11-UPGRADE-ASSESSMENT.md` | .NET 11 升级评估（历史） |
-| `docs/AI-QUALITY-AUDIT.md` | AI 产出质量审计（历史） |
-| `docs/review/epsl-carpet-2026-10-11.md` | 地毯审计记录（历史） |
-| `theme-migrator/THEME-MIGRATOR-PLAN.md` | 迁移器施工日志（历史） |
+| `docs/FLUID-MIGRATION-PLAN.md` | Fluid 主力化迁移记录（已实施，保留历史引用） |
 | `demo-sites/README.md` | 演示站与主题矩阵工作流 |
 
 ## 10. Git
