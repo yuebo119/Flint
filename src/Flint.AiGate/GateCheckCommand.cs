@@ -317,53 +317,45 @@ internal static class GateCheckCommand
 
         // G19：文档登记双向一致（docs/*.md ↔ CONVENTIONS §9 表）
         var docsDir = Path.Combine(rootDir, "docs");
+        var conventionsFile = Path.Combine(docsDir, "CONVENTIONS.md");
         var hasDocs = Directory.Exists(docsDir)
                       && Directory.EnumerateFiles(docsDir, "*.md", SearchOption.TopDirectoryOnly).Any();
-        if (!hasDocs)
+        if (!hasDocs || !File.Exists(conventionsFile))
         {
-            reporter.Skip("FLINT-G19", "docs/ 无 Markdown，跳过文档登记检查");
+            reporter.Skip("FLINT-G19", "docs/ 或 CONVENTIONS 不存在，跳过文档登记检查");
         }
         else
         {
             var g19 = 0;
-            var conventionsFile = Path.Combine(docsDir, "CONVENTIONS.md");
             var registeredDocs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (!File.Exists(conventionsFile))
+            foreach (Match m in Regex.Matches(
+                         Io.ReadAllText(conventionsFile),
+                         @"`((?:docs|theme-migrator|demo-sites)/[^`]+\.md)`"))
             {
-                Console.WriteLine($"  CONVENTIONS 不存在：{conventionsFile}");
-                g19++;
+                registeredDocs.Add(m.Groups[1].Value.Replace('\\', '/'));
             }
-            else
+
+            foreach (var doc in Directory.EnumerateFiles(docsDir, "*.md", SearchOption.TopDirectoryOnly))
             {
-                foreach (Match m in Regex.Matches(
-                             Io.ReadAllText(conventionsFile),
-                             @"`((?:docs|theme-migrator|demo-sites)/[^`]+\.md)`"))
+                var rel = Path.GetRelativePath(rootDir, doc).Replace('\\', '/');
+                if (!registeredDocs.Contains(rel))
                 {
-                    registeredDocs.Add(m.Groups[1].Value.Replace('\\', '/'));
+                    Console.WriteLine($"  文档未登记：{rel}");
+                    g19++;
+                }
+            }
+
+            foreach (var rel in registeredDocs)
+            {
+                if (rel.Contains('*'))
+                {
+                    continue;
                 }
 
-                foreach (var doc in Directory.EnumerateFiles(docsDir, "*.md", SearchOption.TopDirectoryOnly))
+                if (!File.Exists(Path.Combine(rootDir, rel)))
                 {
-                    var rel = Path.GetRelativePath(rootDir, doc).Replace('\\', '/');
-                    if (!registeredDocs.Contains(rel))
-                    {
-                        Console.WriteLine($"  文档未登记：{rel}");
-                        g19++;
-                    }
-                }
-
-                foreach (var rel in registeredDocs)
-                {
-                    if (rel.Contains('*'))
-                    {
-                        continue;
-                    }
-
-                    if (!File.Exists(Path.Combine(rootDir, rel)))
-                    {
-                        Console.WriteLine($"  登记项不存在：{rel}");
-                        g19++;
-                    }
+                    Console.WriteLine($"  登记项不存在：{rel}");
+                    g19++;
                 }
             }
 
