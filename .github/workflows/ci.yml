@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 jobs:
-  # 快检：push/PR 必过。构建 + 单元测试 + AiGate 门禁 18 项
+  # 快检：push/PR 必过。构建 + 单元测试 + AiGate 门禁
   test-windows:
     if: github.event_name != 'schedule'
     runs-on: windows-latest
@@ -55,7 +55,7 @@ jobs:
           dotnet build tests/Flint.ThemeMigrator.Tests -c Release
           dotnet run --project tests/Flint.Tools.Tests -c Release --no-build
           dotnet run --project tests/Flint.ThemeMigrator.Tests -c Release --no-build
-      - name: 质量门禁（AiGate gate-check 23 项）
+      - name: 质量门禁（AiGate gate-check）
         run: dotnet run --project src/Flint.AiGate -c Release --no-build -- gate-check
 
   # Linux 冒烟：证明 ext4 下可构建可测试（R6 4.3 Linux 基线的 CI 承载）
@@ -113,7 +113,7 @@ jobs:
           done
       - name: 集成测试全量（Flint.IntegrationTests）
         run: dotnet run --project tests/Flint.IntegrationTests -c Release --no-build
-      - name: 质量门禁（AiGate gate-check 23 项）
+      - name: 质量门禁（AiGate gate-check）
         run: dotnet run --project src/Flint.AiGate -c Release --no-build -- gate-check
 
   # nightly：Linux（ext4）性能基线——写盘墙的平台对照（R6 4.3 Linux 基线

@@ -1,7 +1,7 @@
 # Flint 工程规范
 
 > 本文只记录编译器、门禁、测试无法表达的判断与取舍。可机械验证的规则以载体为准：
-> `Directory.Build.props`、`.editorconfig`、`src/Flint.AiGate`（FLINT-G1..G20）、`tests/`、`.github/workflows/`、`scripts/perf-baseline.json`。
+> `Directory.Build.props`、`.editorconfig`、`src/Flint.AiGate`、`tests/`、`.github/workflows/`、`scripts/perf-baseline.json`。
 > 载体与本文冲突时信载体；同一次提交内修正本文。
 
 ## 1. 结构与依赖
