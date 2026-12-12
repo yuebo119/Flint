@@ -54,27 +54,22 @@
 - **现象**：合并真实站点 4382 页中 400 页依赖原主题的 shortcode
   （bloglink 等），两引擎都无法解析。
 - **根因**：Hugo 的 shortcode 生态沉淀在主题里（每个主题自带一批），
-  脱离主题即失效；Flint 内置 10 个短码 + layouts/shortcodes/ 模板短码。
+  脱离主题即失效；Flint 提供内置短码 + layouts/shortcodes/ 模板短码。
 - **现状**：对比测试剔除处理。生态差距是真实的，属长期建设项。
 
-## 7. 性能特征：规模规律与稳定性
+## 7. 性能特征
 
-- **现象**：三规模对比——3978 页 0.98x、10000 页合成 0.92x、
-  14970 页真实 0.89x；Flint 三跑方差 ±23ms vs Hugo ±105ms。
-- **根因**：Flint 并行管线（解析/渲染/写入全并行 + Server GC + 各级缓存）
-  在大规模下扩展性更好；Hugo 单线程段（ assembling 等）在大规模下占比上升。
-- **现状**：规模越大 Flint 优势越明显，且输出更稳定。
+性能数字与口径在 `benchmarks/REPORT.md`、`README.md` 与 `scripts/perf-baseline.json` 维护；本文不复制比值，避免跨窗口失效。
 
 ## 8. 工程行为差异（对比测试中的工具性观察）
 
 - **编码**：Hugo Windows 控制台输出 GBK（自动化捕获需注意解码）；
   Flint 强制 UTF-8。
 - **迭代上限、null 语义、null 字段三格式统一**等历史差异见
-  docs/HUGO-GAP-TASKS.md 前序记录。
+  docs/HUGO-COMPAT-MATRIX.md。
 
 ## 总结
 
 四次对比测试暴露的 Flint 缺陷（LoopLimit、permalink 断链、页面对象
 未映射）全部已修复并推送；暴露的 Hugo 特征（版本破坏、宽容降级、
-控制台编码）记录在案。性能结论：合成 0.92-0.95x、官方数据集 0.98x、
-MDN+k8s 0.89x——规模越大 Flint 越快、越稳。
+控制台编码）记录在案。
