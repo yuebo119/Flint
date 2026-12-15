@@ -1,5 +1,6 @@
-#:package Markdig@1.4.0
+#:package Markdig@1.6.0
 #:property ManagePackageVersionsCentrally=false
+#:property EnableNETAnalyzers=false
 // Markdig 管道并发安全探针（R7 T8.1）：共享单实例 MarkdownPipeline 被并行
 // Parse+ToHtml 时输出是否漂移。结论登记 docs/PERFORMANCE-TASKS-R7.md T8.1
 using System.Security.Cryptography;

@@ -1,6 +1,6 @@
 // 从源码提取 public API 表面，输出完整成员参考与类型索引供 docs/ 使用。
 // 用法：dotnet run --file scripts/api-extract.cs -- src/Flint.Core [--out docs/api-reference.md] [--index tmp/type-index.md] [--check]
-#:package Microsoft.CodeAnalysis.CSharp@5.12.0
+#:package Microsoft.CodeAnalysis.CSharp@5.13.0
 #:property PublishAot=false
 #:property ManagePackageVersionsCentrally=false
 #:property EnableNETAnalyzers=false
