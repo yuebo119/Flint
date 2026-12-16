@@ -36,13 +36,16 @@ if (opt.Clean || opt.CleanAll)
     var freed = Cleaner.Run(root, opt.CleanAll);
     Console.WriteLine($"已删除 {freed.Files} 个文件，释放约 {freed.Bytes / 1048576.0:F0} MB");
     Console.WriteLine(opt.CleanAll
-        ? "含依赖与二进制（node_modules、bin/obj、benchmarks/tools），下次运行需先 --bootstrap 重建。"
+        ? "含依赖、脚手架与二进制（node_modules、bin/obj、benchmarks/tools），下次运行需先 --bootstrap 重建。"
         : "依赖（node_modules、bin/obj、benchmarks/tools）保留；语料下次运行会自动重建。");
     return;
 }
 
 if (opt.Bootstrap)
     Setup.Run(root, tools, opt.Only);
+
+// 第三方引擎臂的站点脚手架由 harness 写出（不入库）；非 --bootstrap 运行也要先确保存在
+Scaffold.Ensure(root, opt.Only);
 
 var corpora = MatrixCatalog.Corpora;
 
@@ -302,6 +305,8 @@ static class Cleaner
         "eleventy/node_modules", "hexo/node_modules", "vitepress/node_modules",
         "astro/node_modules", "gatsby/node_modules",
         "harness/bin", "harness/obj",
+        // 第三方引擎臂目录整体是生成物（脚手架由 harness 写出，依赖临时安装）：--clean-all 一并删除
+        "hugo", "zola", "astro", "eleventy", "hexo", "gatsby", "vitepress", "jekyll", "mkdocs",
     };
 
     public static (int Files, long Bytes) Run(string root, bool includeDeps)
@@ -537,6 +542,9 @@ static class Setup
         Console.WriteLine("\n--- 依赖装配（--bootstrap，已就绪的步骤自动跳过）---");
         Prerequisites.Report(root);
         Directory.CreateDirectory(tools);
+
+        // npm install 需要 package.json，必须先生成第三方引擎臂的脚手架
+        Scaffold.Ensure(root, only);
 
         if (Want("hugo")) EnsureBinary(tools, "hugo", HugoBase(), HugoAsset(), HugoEntry());
         if (Want("zola")) EnsureBinary(tools, "zola", ZolaBase(), ZolaAsset(), ZolaEntry());
@@ -1383,9 +1391,9 @@ sealed class Cli
                           --clean        清理语料、产出与各引擎缓存（保留依赖与二进制）
                           --clean-all    清理上述内容加 node_modules、bin/obj 与
                                          benchmarks/tools 里的引擎二进制（下次需 --bootstrap 重建）
-                          --bootstrap    自动装配依赖（下载 hugo/zola、构建 Flint AOT、
-                                         npm/pip/gem 安装），已就绪的步骤自动跳过；
-                                         装配后自动继续跑全量矩阵
+                          --bootstrap    自动装配依赖（写出站点脚手架、下载 hugo/zola、
+                                         构建 Flint AOT、npm/pip/gem 安装），已就绪的
+                                         步骤自动跳过；装配后自动继续跑全量矩阵
                           --fast         提速模式 = 关闭预热 + 自适应轮数（慢臂少跑一轮）
                           --adaptive     仅开自适应轮数（首轮超过 --slow-threshold 的臂减一轮）
                           --slow-threshold N  自适应阈值，毫秒（默认 60000）

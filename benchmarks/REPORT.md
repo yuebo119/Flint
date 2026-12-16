@@ -417,10 +417,12 @@ VitePress 每页 14KB（200 页）到 426KB（万页）的来源是客户端路�
 
 ### 12.7 复现
 
-矩阵资产已入库 `benchmarks/ssg-matrix/`：11 个站点的脚手架（配置与模板、
-依赖版本锁定；12.6 清单调整时已移除 Pelican/VuePress/Statiq，历史脚手架
-可从 git 检出 982dad3 之前的提交找回）、语料生成器、计时与内存峰值采样、
-产物审计，一条命令跑完。
+矩阵资产已入库 `benchmarks/ssg-matrix/`：harness（含第三方引擎臂的站点脚手架模板）、
+Flint 两臂站点配置（`flint-liquid/`、`flint-scriban/`）、语料生成器、计时与内存峰值
+采样、产物审计，一条命令跑完。9 个第三方引擎臂的站点目录（配置与模板、
+`package.json`）不随源码入库，由 harness 在 `--bootstrap` 或运行前写出，依赖包经
+npm / pip / gem 临时安装（12.6 清单调整时已移除 Pelican/VuePress/Statiq，历史脚手架
+可从 git 检出 982dad3 之前的提交找回）。
 
 ```bash
 dotnet run --project benchmarks/ssg-matrix/harness -c Release          # 默认 10000 页 / 3 轮

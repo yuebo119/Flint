@@ -1,7 +1,19 @@
-# 矩阵站点的生成物与语料不入库：只保留配置与模板，语料由 harness 生成
+# 矩阵站点的生成物与语料不入库：只保留 Flint 两臂的配置与模板；第三方引擎臂的
+# 站点脚手架由 harness 写出（模板内嵌在 harness/Scaffold.cs），依赖临时安装
 node_modules/
 bin/
 obj/
+
+# 第三方引擎臂站点目录（脚手架 + 依赖 + 产出）：与 Flint 无关，不入库，由 harness 生成
+/hugo/
+/zola/
+/astro/
+/eleventy/
+/hexo/
+/gatsby/
+/vitepress/
+/jekyll/
+/mkdocs/
 
 # 构建输出
 dist/
@@ -20,7 +32,7 @@ docs/.vitepress/dist/
 docs/.vitepress/cache/
 docs/.vitepress/.temp/
 
-# 生成的语料页（首页 index.md、分节 _index.md 等脚手架仍入库）
+# 生成的语料页（Flint 两臂的首页与分节脚手架入库；第三方臂脚手架由 harness 生成）
 page-*.md
 
 # 本地杂项

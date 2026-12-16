@@ -1,7 +1,8 @@
 # SSG 万页矩阵（11 引擎）
 
-README 与 [REPORT.md](../REPORT.md) §12.6 起的十一引擎矩阵就由这套资产复现：站点脚手架、
-语料生成器、计时与内存采样、产物审计都在本目录，一条命令跑完。
+README 与 [REPORT.md](../REPORT.md) §12.6 起的十一引擎矩阵就由这套资产复现：站点脚手架
+模板（内嵌在 `harness/Scaffold.cs`）、语料生成器、计时与内存采样、产物审计都在本目录，
+一条命令跑完。第三方引擎的站点目录不随源码入库，由 harness 运行时写出、依赖临时安装。
 
 ## 测量口径
 
@@ -26,8 +27,10 @@ README 与 [REPORT.md](../REPORT.md) §12.6 起的十一引擎矩阵就由这套
 
 ## 版本与安装
 
-实测轮（2026-10-30）全部引擎为当日最新稳定版。下表是本仓库脚手架锁定的版本，
-`npm install` / `pip install` 会按此安装。
+实测轮（2026-10-30）全部引擎为当日最新稳定版。下表是各引擎版本；9 个第三方引擎的
+站点脚手架（配置 / 模板 / `package.json`）由 harness 内嵌模板写出（不入库），依赖包
+经 npm / pip / gem 临时安装。`package.json` 精确锁版本，`npm install` 生成的
+`package-lock.json` 不入库。
 
 | 臂 | 版本 | 安装 |
 | --- | --- | --- |
@@ -62,6 +65,7 @@ dotnet run --project benchmarks/ssg-matrix/harness -c Release -- --bootstrap --o
 
 | 步骤 | 做什么 | 需要 |
 | --- | --- | --- |
+| 站点脚手架 | 由 harness 写出 9 个第三方引擎臂的配置 / 模板 / `package.json`（不入库） | 无 |
 | hugo / zola | 从 GitHub Release 下载对应平台资产并解压到 `benchmarks/tools/` | 网络 |
 | flint | `dotnet publish src/Flint.Cli -r <rid> -p:PublishAot=true` 到 `benchmarks/tools/flint-aot/` | .NET 11 SDK，1-3 分钟 |
 | 五个 npm 引擎 | 各站目录 `npm install` | Node，网络 |
@@ -122,8 +126,8 @@ dotnet run --project benchmarks/ssg-matrix/harness -c Release -- \
 万页 3 轮中位）：Astro 开 `build.concurrency: 8`（-18%）、Gatsby 设
 `GATSBY_CPU_COUNT=4` 与关闭遥测（-22%）、MkDocs 关闭默认搜索插件（-16%）、
 Hugo `disableKinds`（-9%）、Eleventy `--quiet`、VitePress 关 `vite.build.minify`。
-明细与被否方案见 [REPORT.md](../REPORT.md) §12.8；改动都写在各站配置文件与
-harness 内，拉库即得，无需手动设置。
+明细与被否方案见 [REPORT.md](../REPORT.md) §12.8；改动都写在 harness 内嵌的站点
+脚手架模板里，拉库后 `--bootstrap`（或直接运行）自动写出，无需手动设置。
 
 | 模式 | 构建次数 | 预计用时 | 用途 |
 | --- | ---: | ---: | --- |
@@ -153,14 +157,14 @@ harness 内，拉库即得，无需手动设置。
 # 清理语料、产出与各引擎缓存，保留依赖与二进制（下次运行自动重建语料）
 dotnet run --project benchmarks/ssg-matrix/harness -c Release -- --clean
 
-# 连依赖与二进制一起清（node_modules、bin/obj、benchmarks/tools 里的
-# hugo/zola/flint-aot 共约 1GB；下次运行需先 --bootstrap 重建）
+# 连依赖、脚手架与二进制一起清（node_modules、bin/obj、第三方引擎臂目录、
+# benchmarks/tools 里的 hugo/zola/flint-aot；下次运行需先 --bootstrap 重建）
 dotnet run --project benchmarks/ssg-matrix/harness -c Release -- --clean-all
 ```
 
 清理前会逐条打印路径与体积。删除目标只允许两类：矩阵目录内，以及由矩阵根推导出的
 `benchmarks/tools`（引擎二进制，是 `--clean-all` 唯一放行的矩阵外目标），其余越界直接拒绝。
-清理后仓库只剩配置与模板（约 1MB）。
+清理后仓库只剩 harness、Flint 两臂配置与结果记录。
 
 ## 复现注意事项
 
@@ -183,15 +187,16 @@ dotnet run --project benchmarks/ssg-matrix/harness -c Release -- --clean-all
 6. **Docusaurus 不在矩阵内**：4,000 页时每页成本从 16ms 涨到 62ms（超线性），
    万页两种分页配置均失败（无产出 / V8 堆耗尽），排除有据。
 7. 语料只生成一次，之后复用；`--regen` 强制重建，`--skip-gen` 完全跳过生成。
-   生成的语料与各站输出都在 `.gitignore` 内，不入库。
+   生成的语料、各站输出与第三方引擎臂站点目录都在 `.gitignore` 内，不入库。
 8. **不要用包装器启动引擎**：Windows 上 `cmd /c jekyll.bat`
    会让内存采样落在启动器而不是引擎进程（实测会得到 5-7MB 的假值）。harness 用
    `python -m`、`ruby -S jekyll` 直调；手工复验时同理。
 9. `harness/` 关闭了分析器（`EnableNETAnalyzers=false`）：它继承仓库根
    `Directory.Build.props` 的 `TreatWarningsAsErrors` 与 `latest-all` 规则，
    否则 CA1303 之类的样式规则会让基准程序构建失败。
-10. `eleventy/package-lock.json` 已入库以锁定传递依赖；其余 Node 站点首次
-    `npm install` 后如需完全可复现，可自行提交 lock 文件。
+10. 第三方引擎的站点脚手架（含 `package.json`）由 harness 写出，模板内嵌在
+    `harness/Scaffold.cs`；依赖包经 npm / pip / gem 临时安装，`npm install` 生成的
+    `package-lock.json` 不入库。`package.json` 里的依赖用精确版本锁定。
 11. **Astro 的构建缓存在 `node_modules/.astro`**（`cacheDir` 默认值，不在站点目录下），
     harness 已把它与 `dist` 一起纳入每轮冷清与 `--clean`；漏删会把内容层缓存算进冷构建。
 12. **Hexo 对机器状态敏感**：同日四个窗口观测 28.2s → 35.4s → 44.2s → 33.5s
@@ -212,19 +217,20 @@ eleventy 修复验证日志（`eleventy-remake.log`）。数字与 [REPORT.md](.
 
 ```
 benchmarks/ssg-matrix/
-├── harness/          计时器 + 语料生成器 + 产物审计（独立 csproj，关分析器）
+├── harness/          计时器 + 语料生成器 + 产物审计 + 第三方臂脚手架模板（Scaffold.cs）
 ├── flint-scriban/    Flint + Scriban 孪生站（Flint.toml + layouts/）
 ├── flint-liquid/     Flint + Fluid 孪生站
-├── hugo/             hugo.toml + layouts/
-├── zola/             config.toml + templates/ + content/blog/_index.md
-├── astro/            astro.config.mjs + src/{pages,layouts}
-├── eleventy/         eleventy.config.js + src/{index.njk,_includes}
-├── hexo/             _config.yml + run-hexo.js + themes/minimal
-├── jekyll/           _config.yml + _layouts + index.html
-├── vitepress/        docs/{index.md,.vitepress}
-├── gatsby/           gatsby-config.js + gatsby-node.js + src/
-└── mkdocs/           mkdocs.yml + docs/index.md
+├── hugo/             hugo.toml + layouts/                              ┐
+├── zola/             config.toml + templates/ + content/blog/_index.md │
+├── astro/            astro.config.mjs + src/{pages,layouts}            │
+├── eleventy/         eleventy.config.js + src/{index.njk,_includes}    │ 第三方引擎臂：
+├── hexo/             _config.yml + run-hexo.js + themes/minimal        │ harness 生成，
+├── jekyll/           _config.yml + _layouts + index.html               │ 不入库
+├── vitepress/        docs/{index.md,.vitepress}                        │
+├── gatsby/           gatsby-config.js + gatsby-node.js + src/          │
+└── mkdocs/           mkdocs.yml + docs/index.md                        ┘
 ```
 
 语料目录（各站的 `content/`、`docs/posts/`、`src/pages/posts/` 等）由 harness 生成后存在，
-不提交。
+不提交。第三方引擎臂的站点目录由 `Scaffold.Ensure` 在 `--bootstrap` 或运行前写出，
+依赖包经官方包管理器临时安装。
