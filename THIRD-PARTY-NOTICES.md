@@ -1,7 +1,7 @@
 # 第三方组件许可声明
 
 本文件登记 Flint 运行时依赖的第三方组件及其许可，供下游使用者与再分发者核对。
-Flint 本体以 MIT 许可发布（见 `LICENSE`）。本文档对应 0.4.2 线（ImgCs 迁移后，2026-12-10）。
+Flint 本体以 MIT 许可发布（见 `LICENSE`）。本文档对应 0.4.2 线（ImgCs 迁移后，2026-12-16）。
 
 ## 运行时直接依赖
 
@@ -11,12 +11,12 @@ Flint 本体以 MIT 许可发布（见 `LICENSE`）。本文档对应 0.4.2 线�
 | Scriban | 7.6.1 | BSD-2-Clause | Hugo 兼容模板引擎 |
 | Fluid.Core | 3.0.1 | MIT | Liquid 主力模板引擎 |
 | Markdig | 1.6.0 | BSD-2-Clause | Markdown 解析 |
-| ImgCs | 0.3.0 | MIT | 图片编解码（格式识别/解码/编码/元数据） |
-| ImgCs.Abstractions | 0.3.0 | MIT | 图片处理的公共抽象层 |
-| ImgCs.Imaging | 0.3.0 | MIT | 图片重采样、几何变换与滤镜 |
+| ImgCs | 0.4.0 | MIT | 图片编解码（格式识别/解码/编码/元数据） |
+| ImgCs.Abstractions | 0.4.0 | MIT | 图片处理的公共抽象层 |
+| ImgCs.Imaging | 0.4.0 | MIT | 图片重采样、几何变换与滤镜 |
 | Tommy | 3.1.2 | MIT | TOML 解析 |
 | VYaml | 1.6.2 | MIT | YAML 解析 |
-| System.Diagnostics.PerformanceCounter | 11.0.0 | MIT | DevTools 性能采样（仅开发工具） |
+| System.Diagnostics.PerformanceCounter | 11.0.1 | MIT | DevTools 性能采样（仅开发工具） |
 
 ## 传递依赖
 
@@ -33,7 +33,7 @@ Flint 0.4.0 及之前使用 SixLabors.ImageSharp 3.1.12，原因是 ImageSharp �
 构成「升级被许可阻断、留旧版带漏洞」的死结。当时的缓解是解码格式白名单
 （PNG/JPEG/GIF/WebP/BMP）把 TIFF 等不可达解码器排除在攻击面之外。
 
-2026-12-07 迁移到 ImgCs（0.1.0，2026-12-08 升级 0.2.0，2026-12-09 升级 0.3.0；MIT，纯托管，NativeAOT 兼容，零第三方运行时依赖），
+2026-12-07 迁移到 ImgCs（0.1.0，2026-12-08 升级 0.2.0，2026-12-09 升级 0.3.0，2026-12-16 升级 0.4.0；MIT，纯托管，NativeAOT 兼容，零第三方运行时依赖），
 同时：
 
 - 移除 `SixLabors.ImageSharp` 包引用与 `Directory.Build.props` 中为该版本登记的
@@ -43,7 +43,7 @@ Flint 0.4.0 及之前使用 SixLabors.ImageSharp 3.1.12，原因是 ImageSharp �
 - 保留解码白名单（13 种格式 → 5 种允许格式），TIFF/QOI/TGA/PBM/ICO 等解码器
   仍不可达
 
-已知行为差异（迁移与 0.2.0/0.3.0 适配后登记）：
+已知行为差异（迁移与 0.2.0/0.3.0/0.4.0 适配后登记）：
 
 - 缩放与编码产物字节全部变化（重采样内核从浮点 Lanczos3 换为 Q16 定点两趟实现），
   站点指纹 URL 与 `--cache` 缓存首轮全量失效
